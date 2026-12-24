@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="obs"><UniqueIdentifier>{6A1E0C2B-3C55-4C7E-9E1A-1F0E7B2D9A01}</UniqueIdentifier></Filter>
+    <Filter Include="host"><UniqueIdentifier>{6A1E0C2B-3C55-4C7E-9E1A-1F0E7B2D9A02}</UniqueIdentifier></Filter>
+    <Filter Include="config"><UniqueIdentifier>{6A1E0C2B-3C55-4C7E-9E1A-1F0E7B2D9A03}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\obs\plugin-main.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\obs\vst3-chain-filter.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\host\HostCore.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\PluginCatalog.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\ChainWindow.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\WinModule.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\ScanGuard.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\RenamedPlugins.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\ScanCache.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\PluginPicker.cpp"><Filter>host</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\host\HostApi.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\JuceIncludes.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\PluginCatalog.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\ChainHost.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\ChainWindow.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\ScanGuard.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\RenamedPlugins.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\ScanCache.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\PluginPicker.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\HostLog.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\shim\obsconfig.h"><Filter>obs</Filter></ClInclude>
+    <ClInclude Include="..\src\obs\OutputSync.h"><Filter>obs</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\data\locale\en-US.ini"><Filter>config</Filter></None>
+    <None Include="..\data\locale\ja-JP.ini"><Filter>config</Filter></None>
+    <None Include="..\Paths.props"><Filter>config</Filter></None>
+    <None Include="..\Common.props"><Filter>config</Filter></None>
+  </ItemGroup>
+</Project>

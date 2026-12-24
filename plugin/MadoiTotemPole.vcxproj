@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{E3A63C7C-08F3-4C32-B22F-9BD7C9100EF5}</ProjectGuid>
+    <RootNamespace>obs_vst3_host</RootNamespace>
+    <ProjectName>MadoiTotemPole</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <Vst3HostNeedsObs>true</Vst3HostNeedsObs>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="..\Common.props" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <TargetName>MadoiTotemPole</TargetName>
+    <ObsLibDir>$(RepoRoot)build\obs-lib\</ObsLibDir>
+    <!-- F5 で OBS を起動してデバッグ(ビルド後に DEPLOY_DIR へコピーされたものが読み込まれる) -->
+    <LocalDebuggerCommand>$(OBS_DIR)\bin\64bit\obs64.exe</LocalDebuggerCommand>
+    <LocalDebuggerWorkingDirectory>$(OBS_DIR)\bin\64bit\</LocalDebuggerWorkingDirectory>
+    <LocalDebuggerCommandArguments>--disable-shutdown-check</LocalDebuggerCommandArguments>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(OBS_SRC_DIR)\libobs;$(RepoRoot)shim;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(ObsLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>obs.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <PreBuildEvent>
+      <Message>obs.dll から obs.lib(インポートライブラリ)を生成</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\make-obs-lib.ps1" -ObsDll "$(OBS_DIR)\bin\64bit\obs.dll" -OutDir "$(RepoRoot)build\obs-lib" -ToolDir "$(VCToolsInstallDir)bin\Hostx64\x64"</Command>
+    </PreBuildEvent>
+    <PostBuildEvent>
+      <Message>dist への配置と OBS プラグインフォルダへのコピー</Message>
+      <Command>call "$(RepoRoot)tools\deploy.cmd" "$(TargetPath)" "$(RepoRoot)" "$(DEPLOY_TO_OBS)" "$(DEPLOY_DIR)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\src\obs\plugin-main.cpp" />
+    <ClCompile Include="..\src\obs\vst3-chain-filter.cpp" />
+    <ClCompile Include="..\src\host\HostCore.cpp" />
+    <ClCompile Include="..\src\host\PluginCatalog.cpp" />
+    <ClCompile Include="..\src\host\ChainHost.cpp" />
+    <ClCompile Include="..\src\host\ChainWindow.cpp" />
+    <ClCompile Include="..\src\host\WinModule.cpp" />
+    <ClCompile Include="..\src\host\ScanGuard.cpp" />
+    <ClCompile Include="..\src\host\RenamedPlugins.cpp" />
+    <ClCompile Include="..\src\host\ScanCache.cpp" />
+    <ClCompile Include="..\src\host\PluginPicker.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\src\host\HostApi.h" />
+    <ClInclude Include="..\src\host\JuceIncludes.h" />
+    <ClInclude Include="..\src\host\PluginCatalog.h" />
+    <ClInclude Include="..\src\host\ChainHost.h" />
+    <ClInclude Include="..\src\host\ChainWindow.h" />
+    <ClInclude Include="..\src\host\ScanGuard.h" />
+    <ClInclude Include="..\src\host\RenamedPlugins.h" />
+    <ClInclude Include="..\src\host\ScanCache.h" />
+    <ClInclude Include="..\src\host\PluginPicker.h" />
+    <ClInclude Include="..\src\host\HostLog.h" />
+    <ClInclude Include="..\shim\obsconfig.h" />
+    <ClInclude Include="..\src\obs\OutputSync.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\data\locale\en-US.ini" />
+    <None Include="..\data\locale\ja-JP.ini" />
+    <None Include="..\Paths.props" />
+    <None Include="..\Common.props" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\juce_static\juce_static.vcxproj">
+      <Project>{308F7B5F-BC90-4A47-A8C6-B458A279B118}</Project>
+    </ProjectReference>
+    <!-- スキャナ exe を先にビルドさせるためだけの参照(リンクはしない) -->
+    <ProjectReference Include="..\scanner\MadoiTotemPoleScanner.vcxproj">
+      <Project>{7C1D4E52-9A3B-4F6E-8D21-5B0C3A9E7F14}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Madoi Mihoshi / GNU Affero General Public License v3.0 (AGPL-3.0). See LICENSE for details. -->
+<!--
+  ライブラリの場所。既定では、ソリューションと同じフォルダの external\ 以下に置く想定。
+  別の場所に置く場合は、このファイルを書き換えるか、
+  同じフォルダに Paths.user.props を作って同名のプロパティを上書きしてください(そちらが優先されます)。
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="UserMacros">
+    <RepoRoot>$(MSBuildThisFileDirectory)</RepoRoot>
+
+    <!-- JUCE のソース(この下に modules\juce_core などがあるフォルダ) -->
+    <JUCE_DIR>$(RepoRoot)external\JUCE</JUCE_DIR>
+
+    <!-- OBS Studio のソース(この下に libobs\obs-module.h があるフォルダ)。インストール済み OBS と同じバージョンのタグを使う -->
+    <OBS_SRC_DIR>$(RepoRoot)external\obs-studio</OBS_SRC_DIR>
+
+    <!-- インストール済み OBS Studio(この下に bin\64bit\obs64.exe があるフォルダ)。
+         空のままなら下で自動で探す(インストーラーが書くレジストリ → 標準の場所 → Steam 版)。
+         ポータブル版など、見つからない場所に置いているときは Paths.user.props で指定する -->
+    <OBS_DIR></OBS_DIR>
+
+    <!-- ビルド後に OBS のプラグインフォルダへ自動コピーするか(true/false) -->
+    <DEPLOY_TO_OBS>true</DEPLOY_TO_OBS>
+    <DEPLOY_DIR>$(ProgramData)\obs-studio\plugins\MadoiTotemPole</DEPLOY_DIR>
+  </PropertyGroup>
+
+  <Import Project="$(MSBuildThisFileDirectory)Paths.user.props" Condition="Exists('$(MSBuildThisFileDirectory)Paths.user.props')" />
+
+  <!-- OBS_DIR の自動検出(Paths.user.props で指定済みならそちらを使う) -->
+  <PropertyGroup>
+    <_ObsDll>bin\64bit\obs.dll</_ObsDll>
+    <!-- 1. インストーラーが書くレジストリ(HKLM\SOFTWARE\OBS Studio の既定値 = インストール先) -->
+    <OBS_DIR Condition="'$(OBS_DIR)' == '' Or !Exists('$(OBS_DIR)\$(_ObsDll)')">$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\OBS Studio', '', null, RegistryView.Registry64, RegistryView.Registry32))</OBS_DIR>
+    <OBS_DIR Condition="'$(OBS_DIR)' == '' Or !Exists('$(OBS_DIR)\$(_ObsDll)')">$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\SOFTWARE\OBS Studio', '', null, RegistryView.Registry64, RegistryView.Registry32))</OBS_DIR>
+    <!-- 2. 標準の場所 -->
+    <OBS_DIR Condition="'$(OBS_DIR)' == '' Or !Exists('$(OBS_DIR)\$(_ObsDll)')">$(ProgramW6432)\obs-studio</OBS_DIR>
+    <!-- 3. Steam 版(Steam のインストール先 → 既定の Steam フォルダ) -->
+    <_SteamDir>$([MSBuild]::GetRegistryValueFromView('HKEY_CURRENT_USER\Software\Valve\Steam', 'SteamPath', null, RegistryView.Registry64, RegistryView.Registry32))</_SteamDir>
+    <OBS_DIR Condition="(!Exists('$(OBS_DIR)\$(_ObsDll)')) And '$(_SteamDir)' != ''">$(_SteamDir.Replace('/', '\'))\steamapps\common\OBS Studio</OBS_DIR>
+    <OBS_DIR Condition="!Exists('$(OBS_DIR)\$(_ObsDll)')">$(MSBuildProgramFiles32)\Steam\steamapps\common\OBS Studio</OBS_DIR>
+    <!-- どれも無ければ、エラーメッセージ用に標準の場所に戻す -->
+    <OBS_DIR Condition="!Exists('$(OBS_DIR)\$(_ObsDll)')">$(ProgramW6432)\obs-studio</OBS_DIR>
+    <OBS_DIR>$(OBS_DIR.TrimEnd('\'))</OBS_DIR>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <BuildMacro Include="RepoRoot"><Value>$(RepoRoot)</Value></BuildMacro>
+    <BuildMacro Include="JUCE_DIR"><Value>$(JUCE_DIR)</Value></BuildMacro>
+    <BuildMacro Include="OBS_SRC_DIR"><Value>$(OBS_SRC_DIR)</Value></BuildMacro>
+    <BuildMacro Include="OBS_DIR"><Value>$(OBS_DIR)</Value></BuildMacro>
+    <BuildMacro Include="DEPLOY_TO_OBS"><Value>$(DEPLOY_TO_OBS)</Value></BuildMacro>
+    <BuildMacro Include="DEPLOY_DIR"><Value>$(DEPLOY_DIR)</Value></BuildMacro>
+  </ItemGroup>
+</Project>

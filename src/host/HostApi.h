@@ -1,0 +1,75 @@
+﻿// Copyright (c) 2026 Madoi Mihoshi
+// GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
+// HostApi.h
+// OBS側(libobs のヘッダを使う翻訳単位)と JUCE側(JUCE のヘッダを使う翻訳単位)の境界。
+// このヘッダは libobs にも JUCE にも依存しない。両者のヘッダを同じ .cpp に混ぜないための仕切り。
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace vst3host {
+
+class ChainHost; // 実体は ChainHost.h(JUCE側)
+
+// ---------------------------------------------------------------------------
+// モジュール全体
+// ---------------------------------------------------------------------------
+
+// ログの書き出し先(OBS 側で blog につなぐ)。initialise より前に呼ぶ。任意スレッドから呼ばれる
+void setLogFunction(std::function<void(const std::string& messageUtf8)> fn);
+
+// obs_module_load から呼ぶ(OBS の UI スレッド = JUCE のメッセージスレッドになる)。
+// configDirUtf8: プラグイン一覧などを保存するフォルダ(UTF-8)
+bool initialise(const std::string& configDirUtf8);
+
+// obs_module_unload から呼ぶ。
+void shutdown();
+
+// 現在のスレッドが JUCE のメッセージスレッドか
+bool isMessageThread();
+
+// メッセージスレッド上なら即実行、そうでなければメッセージスレッドへ非同期で投げる
+void runOnMessageThread(std::function<void()> fn);
+
+// プラグイン一覧(スキャン)ウィンドウを開く。メッセージスレッドから呼ぶ
+void showPluginScanner();
+
+// ---------------------------------------------------------------------------
+// チェーン(フィルタ1個につき1つ)
+// ---------------------------------------------------------------------------
+
+std::shared_ptr<ChainHost> createChain(double sampleRate, int numChannels);
+
+// 任意のスレッドから呼べる。実際の破棄はメッセージスレッドで行う
+void releaseChain(std::shared_ptr<ChainHost> chain);
+
+// 音声スレッドから呼ぶ。planes はプラナー float、その場で書き換える
+// side / numSideChannels: サイドチェーンの音(なければ nullptr / 0。読むだけ)
+void processChain(ChainHost& chain, float* const* planes, int numChannels, int numFrames,
+                  const float* const* side = nullptr, int numSideChannels = 0);
+
+// サイドチェーンを使うかどうか(フィルタでサイドチェーンのソースを選んだら true)。
+// true のとき、サイドチェーン入力を持つプラグインはその入力を有効にする。メッセージスレッドから呼ぶ
+void setChainSidechain(ChainHost& chain, bool enabled);
+
+// チェーンの合計レイテンシ(サンプル数。バイパス中のプラグインは除く)。任意スレッド
+int chainLatencySamples(ChainHost& chain);
+
+// 状態の保存/復元(文字列は UTF-8 の XML)
+std::string saveChain(ChainHost& chain);                          // メッセージスレッド
+std::string cachedChainState(ChainHost& chain);                   // 任意スレッド(最後に保存した内容)
+void restoreChain(ChainHost& chain, const std::string& stateUtf8); // メッセージスレッド
+
+// チェーン編集ウィンドウを開く。メッセージスレッドから呼ぶ
+void showChainWindow(ChainHost& chain, const std::string& titleUtf8);
+
+// プロパティ画面に出す説明文(UTF-8)。メッセージスレッドから呼ぶ
+std::string describeChain(ChainHost& chain);
+
+// チェーン構成が変わったとき(追加/削除/並べ替え/バイパス/エディタを閉じた)に
+// メッセージスレッドで呼ばれるコールバック
+void setChainChangedCallback(ChainHost& chain, std::function<void()> cb);
+
+} // namespace vst3host

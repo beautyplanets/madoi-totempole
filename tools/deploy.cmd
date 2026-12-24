@@ -1,0 +1,42 @@
+@echo off
+rem Copyright (c) 2026 Madoi Mihoshi
+rem GNU Affero General Public License v3.0 (AGPL-3.0). See LICENSE for details.
+rem deploy.cmd  <TargetPath> <RepoRoot> <DeployToObs:true/false> <DeployDir>
+rem Called from the post-build event of MadoiTotemPole.vcxproj.
+rem Layout (OBS 32+ plugin layout; used for both ProgramData and portable mode):
+rem   <dir>\MadoiTotemPole.dll
+rem   <dir>\MadoiTotemPoleScanner.exe   (plug-in scanning runs in this child process)
+rem   <dir>\data\locale\*.ini
+setlocal
+set "TARGET=%~1"
+set "ROOT=%~2"
+set "DEPLOY=%~3"
+set "DEPLOYDIR=%~4"
+set "DIST=%ROOT%dist\MadoiTotemPole"
+
+if not exist "%DIST%" mkdir "%DIST%"
+if not exist "%DIST%\data" mkdir "%DIST%\data"
+
+copy /Y "%TARGET%" "%DIST%\" >nul
+if exist "%~dpn1.pdb" copy /Y "%~dpn1.pdb" "%DIST%\" >nul
+if exist "%~dp1MadoiTotemPoleScanner.exe" (
+  copy /Y "%~dp1MadoiTotemPoleScanner.exe" "%DIST%\" >nul
+  if exist "%~dp1MadoiTotemPoleScanner.pdb" copy /Y "%~dp1MadoiTotemPoleScanner.pdb" "%DIST%\" >nul
+) else (
+  echo deploy: warning: MadoiTotemPoleScanner.exe not found. Plug-in scanning will run inside OBS.
+)
+xcopy /Y /E /I /Q "%ROOT%data" "%DIST%\data" >nul
+echo deploy: copied to %DIST%
+
+if /I not "%DEPLOY%"=="true" goto :done
+
+xcopy /Y /E /I /Q "%DIST%" "%DEPLOYDIR%" >nul
+if errorlevel 1 (
+  echo deploy: warning: could not copy to "%DEPLOYDIR%". Is OBS running, or is administrator permission required?
+) else (
+  echo deploy: copied to %DEPLOYDIR%
+)
+
+:done
+endlocal
+exit /b 0

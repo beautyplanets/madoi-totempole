@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Madoi Mihoshi / GNU Affero General Public License v3.0 (AGPL-3.0). See LICENSE for details. -->
+<!--
+  両プロジェクト(juce_static / MadoiTotemPole)共通の設定。
+  JUCE の設定マクロは両方で完全に一致している必要があるので、ここ一か所で定義する。
+  ※ /utf-8 は使わない。JUCE 側の非 ASCII 文字はコメント内だけなので C4819 を抑止するだけで足りる。
+     自前ソースは BOM 付き UTF-8 で保存してある。
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(MSBuildThisFileDirectory)Paths.props" />
+  </ImportGroup>
+
+  <PropertyGroup>
+    <JuceDefines>JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1;JUCE_MODULE_AVAILABLE_juce_core=1;JUCE_MODULE_AVAILABLE_juce_events=1;JUCE_MODULE_AVAILABLE_juce_data_structures=1;JUCE_MODULE_AVAILABLE_juce_graphics=1;JUCE_MODULE_AVAILABLE_juce_gui_basics=1;JUCE_MODULE_AVAILABLE_juce_gui_extra=1;JUCE_MODULE_AVAILABLE_juce_audio_basics=1;JUCE_MODULE_AVAILABLE_juce_audio_processors_headless=1;JUCE_MODULE_AVAILABLE_juce_audio_processors=1;JUCE_PLUGINHOST_VST3=1;JUCE_PLUGINHOST_VST=0;JUCE_PLUGINHOST_AU=0;JUCE_PLUGINHOST_LV2=0;JUCE_PLUGINHOST_LADSPA=0;JUCE_PLUGINHOST_ARA=0;JUCE_WEB_BROWSER=0;JUCE_USE_WIN_WEBVIEW2=0;JUCE_USE_CURL=0;_CRT_SECURE_NO_WARNINGS</JuceDefines>
+    <JuceIncludes>$(JUCE_DIR)\modules;$(JUCE_DIR)\modules\juce_audio_processors_headless\format_types\VST3_SDK</JuceIncludes>
+    <IntDir>$(RepoRoot)build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <OutDir>$(RepoRoot)build\bin\$(Platform)\$(Configuration)\</OutDir>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ConformanceMode>false</ConformanceMode>
+      <SDLCheck>false</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+      <DisableSpecificWarnings>4819;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <AdditionalIncludeDirectories>$(JuceIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(JuceDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>DEBUG=1;_DEBUG=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>NDEBUG=1;_NDEBUG=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <!-- パスの設定ミスを、ビルド開始時に分かりやすいエラーにする -->
+  <Target Name="Vst3HostCheckPaths" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(JUCE_DIR)\modules\juce_core\juce_core.h')"
+           Text="JUCE が見つかりません: $(JUCE_DIR)  (Paths.props の JUCE_DIR を確認してください)" />
+    <Error Condition="!Exists('$(JUCE_DIR)\modules\juce_audio_processors_headless\juce_audio_processors_headless.h')"
+           Text="JUCE のバージョンが古いようです(juce_audio_processors_headless がありません)。JUCE 9.x を使ってください: $(JUCE_DIR)" />
+    <Error Condition="'$(Vst3HostNeedsObs)'=='true' And !Exists('$(OBS_SRC_DIR)\libobs\obs-module.h')"
+           Text="OBS のソースが見つかりません: $(OBS_SRC_DIR)  (Paths.props の OBS_SRC_DIR を確認してください)" />
+    <Error Condition="'$(Vst3HostNeedsObs)'=='true' And !Exists('$(OBS_DIR)\bin\64bit\obs.dll')"
+           Text="インストール済みの OBS が見つかりません(レジストリ・標準の場所・Steam を探しました)。Paths.user.props の OBS_DIR に、bin\64bit\obs64.exe がある 2 つ上のフォルダを書いてください。最後に探した場所: $(OBS_DIR)" />
+  </Target>
+</Project>

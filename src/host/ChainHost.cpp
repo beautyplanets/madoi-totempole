@@ -1,0 +1,564 @@
+﻿// Copyright (c) 2026 Madoi Mihoshi
+// GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
+// ChainHost.cpp
+#include "ChainHost.h"
+#include "ChainWindow.h"
+#include "HostLog.h"
+#include "PluginCatalog.h"
+#include "RenamedPlugins.h"
+
+namespace vst3host {
+
+//==============================================================================
+struct ChainHost::Slot
+{
+    juce::PluginDescription desc;
+    std::unique_ptr<juce::AudioPluginInstance> instance; // 読み込み失敗時は nullptr
+    juce::MemoryBlock pendingState;   // instance が無いとき、保存されていた状態をそのまま保持する
+    std::atomic<bool> bypassed { false };
+    int numChannels = 0;              // 作業バッファで使うチャンネル数 = max(メイン入力, 出力)
+    int mainInChannels = 0;           // メイン入力のチャンネル数
+    int sideChannels = 0;             // サイドチェーン入力のチャンネル数(無効なら 0)
+    int outChannels = 0;
+
+    // instance より後に宣言 → 先に破棄される(エディタはプラグイン本体より先に消す必要がある)
+    std::unique_ptr<PluginEditorWindow> editor;
+};
+
+//==============================================================================
+namespace {
+
+// メインバスを OBS のチャンネル数(だめならステレオ)に合わせる。
+// useSidechain のときは、2 本目の入力バス(サイドチェーン)をステレオ(だめならモノラル)で有効にする。
+// それ以外の補助バスは無効
+void configureBuses(juce::AudioPluginInstance& p, int obsChannels, bool useSidechain)
+{
+    p.disableNonMainBuses();
+    struct EnableSidechain
+    {
+        juce::AudioPluginInstance& p;
+        bool use;
+        ~EnableSidechain()
+        {
+            if (!use || p.getBusCount(true) < 2)
+                return;
+            for (auto set : { juce::AudioChannelSet::stereo(), juce::AudioChannelSet::mono() })
+            {
+                auto layout = p.getBusesLayout();
+                layout.inputBuses.getReference(1) = set;
+                if (p.checkBusesLayoutSupported(layout) && p.setBusesLayout(layout))
+                    return;
+            }
+        }
+    } enableSidechain { p, useSidechain };
+
+    auto tryLayout = [&p](const juce::AudioChannelSet& set) {
+        auto layout = p.getBusesLayout();
+        if (layout.inputBuses.size() > 0)
+            layout.inputBuses.getReference(0) = set;
+        if (layout.outputBuses.size() > 0)
+            layout.outputBuses.getReference(0) = set;
+        return p.checkBusesLayoutSupported(layout) && p.setBusesLayout(layout);
+    };
+
+    if (tryLayout(juce::AudioChannelSet::canonicalChannelSet(obsChannels)))
+        return;
+    if (obsChannels != 2)
+        tryLayout(juce::AudioChannelSet::stereo());
+    // どちらも駄目ならプラグインの既定のまま使う
+}
+
+} // namespace
+
+//==============================================================================
+ChainHost::ChainHost(double sr, int numObsChannels)
+    : sampleRate(sr),
+      obsChannels(juce::jlimit(1, maxChannels, numObsChannels))
+{
+    scratch.setSize(maxChannels, maxBlockSize);
+    scratch.clear();
+    sideScratch.setSize(maxChannels, maxBlockSize);
+    sideScratch.clear();
+    midi.ensureSize(256);
+    activeChannels = obsChannels;
+}
+
+ChainHost::~ChainHost()
+{
+    detached = true;
+    window.reset();
+
+    std::vector<std::unique_ptr<Slot>> old;
+    {
+        const juce::ScopedLock sl(processLock);
+        old.swap(slots);
+    }
+    for (auto& s : old)
+        destroySlot(std::move(s));
+}
+
+//==============================================================================
+// 音声スレッド
+void ChainHost::process(float* const* planes, int numChannels, int numFrames,
+                        const float* const* side, int numSideChannels) noexcept
+{
+    const juce::ScopedTryLock sl(processLock);
+    if (!sl.isLocked())
+        return;
+    {
+        // 出力タイミングの調整(同期グループ)用に、今のレイテンシを公開する。
+        // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
+        int latency = 0;
+        for (auto& slot : slots)
+            if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed))
+                latency += slot->instance->getLatencySamples();
+        reportedLatency.store(latency, std::memory_order_relaxed);
+    }
+    if (slots.empty())
+        return;
+
+    juce::ScopedNoDenormals noDenormals;
+
+    const int obsCh = juce::jmin(numChannels, maxChannels);
+    const int workCh = juce::jmax(activeChannels, obsCh);
+    float* const* work = scratch.getArrayOfWritePointers();
+    float* const* sideWork = sideScratch.getArrayOfWritePointers();
+    const int sideIn = (side != nullptr) ? juce::jmin(numSideChannels, maxChannels) : 0;
+
+    for (int pos = 0; pos < numFrames; pos += maxBlockSize)
+    {
+        const int n = juce::jmin(maxBlockSize, numFrames - pos);
+
+        // OBS → 作業バッファ(モノラル入力はステレオ側へ複製、余りのチャンネルは無音)
+        for (int c = 0; c < workCh; ++c)
+        {
+            if (c < obsCh)
+                juce::FloatVectorOperations::copy(work[c], planes[c] + pos, n);
+            else if (obsCh == 1 && c == 1)
+                juce::FloatVectorOperations::copy(work[c], planes[0] + pos, n);
+            else
+                juce::FloatVectorOperations::clear(work[c], n);
+        }
+
+        for (auto& slot : slots)
+        {
+            if (slot->instance == nullptr || slot->bypassed.load(std::memory_order_relaxed))
+                continue;
+            if (slot->instance->isSuspended())
+                continue;
+
+            midi.clear();
+            if (slot->sideChannels == 0)
+            {
+                // 作業バッファを参照するだけの AudioBuffer(確保は発生しない)
+                juce::AudioBuffer<float> view(work, slot->numChannels, n);
+                slot->instance->processBlock(view, midi);
+                continue;
+            }
+
+            // サイドチェーンあり: [メイン入力][サイドチェーン] の順に並べる(JUCE の約束)。
+            // サイドチェーンは毎回コピーし直す(プラグインが書き換えても次のプラグインに影響しない)
+            const int mainIn = slot->mainInChannels, sc = slot->sideChannels;
+            for (int c = 0; c < sc; ++c)
+            {
+                if (sideIn > 0)
+                    juce::FloatVectorOperations::copy(sideWork[c], side[juce::jmin(c, sideIn - 1)] + pos, n);
+                else
+                    juce::FloatVectorOperations::clear(sideWork[c], n);
+            }
+            const int total = juce::jmax(mainIn + sc, slot->outChannels);
+            float* ptrs[maxChannels * 2];
+            for (int c = 0; c < total; ++c)
+                ptrs[c] = (c < mainIn) ? work[c] : (c < mainIn + sc ? sideWork[c - mainIn] : work[c]);
+            juce::AudioBuffer<float> view(ptrs, total, n);
+            slot->instance->processBlock(view, midi);
+            // 出力がサイドチェーンの位置に重なった分(メイン入力より出力が多いとき)を作業バッファへ戻す
+            for (int c = mainIn; c < slot->outChannels; ++c)
+                if (ptrs[c] != work[c])
+                    juce::FloatVectorOperations::copy(work[c], ptrs[c], n);
+        }
+
+        // 作業バッファ → OBS
+        for (int c = 0; c < obsCh; ++c)
+            juce::FloatVectorOperations::copy(planes[c] + pos, work[c], n);
+    }
+}
+
+//==============================================================================
+std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescription& desc,
+                                                       const juce::MemoryBlock* state,
+                                                       juce::String& errorMessage)
+{
+    auto slot = std::make_unique<Slot>();
+    slot->desc = desc;
+
+    if (!PluginCatalog::exists())
+    {
+        errorMessage = "plugin catalog is not initialised";
+        if (state != nullptr)
+            slot->pendingState = *state;
+        return slot;
+    }
+
+    if (followRenamedPlugin(slot->desc, PluginCatalog::get().getKnownList().getTypes()))
+        hostLog(desc.name + " -> " + slot->desc.name + "  (" + slot->desc.fileOrIdentifier + ")");
+
+    auto instance = PluginCatalog::get().getFormatManager()
+                        .createPluginInstance(slot->desc, sampleRate, maxBlockSize, errorMessage);
+
+    if (instance == nullptr)
+    {
+        // 読み込めなくても、保存されていた状態は捨てずに持っておく(再インストール後に復帰できる)
+        if (state != nullptr)
+            slot->pendingState = *state;
+        return slot;
+    }
+
+    if (state != nullptr && state->getSize() > 0)
+        instance->setStateInformation(state->getData(), (int)state->getSize());
+
+    slot->instance = std::move(instance);
+    prepareSlot(*slot);
+    if (slot->numChannels <= 0 || slot->numChannels > maxChannels)
+    {
+        errorMessage = U8S("対応していないチャンネル構成です: ") + juce::String(slot->numChannels) + "ch";
+        slot->instance->releaseResources();
+        slot->instance.reset();
+        if (state != nullptr)
+            slot->pendingState = *state;
+        return slot;
+    }
+    return slot;
+}
+
+void ChainHost::prepareSlot(Slot& slot)
+{
+    auto& p = *slot.instance;
+    configureBuses(p, obsChannels, sidechainEnabled);
+
+    slot.mainInChannels = p.getBusCount(true) > 0 ? p.getChannelCountOfBus(true, 0) : 0;
+    slot.outChannels = p.getTotalNumOutputChannels();
+    slot.sideChannels = 0;
+    if (sidechainEnabled && p.getBusCount(true) > 1)
+        if (auto* bus = p.getBus(true, 1); bus != nullptr && bus->isEnabled())
+            slot.sideChannels = juce::jmin(bus->getNumberOfChannels(), maxChannels);
+    slot.numChannels = juce::jmax(slot.mainInChannels, slot.outChannels);
+
+    p.setNonRealtime(false);
+    p.prepareToPlay(sampleRate, maxBlockSize);
+}
+
+void ChainHost::setSidechainEnabled(bool enabled)
+{
+    if (sidechainEnabled == enabled)
+        return;
+    sidechainEnabled = enabled;
+
+    // 読み込み済みのプラグインを組み直す。サイドチェーン入力を持つものだけでよい
+    for (size_t i = 0; i < slots.size(); ++i)
+    {
+        auto& s = *slots[i];
+        if (s.instance == nullptr || s.instance->getBusCount(true) < 2)
+            continue;
+        const juce::ScopedLock sl(processLock); // 組み直しの間、音声スレッドはこのチェーンを素通しにする
+        s.instance->releaseResources();
+        prepareSlot(s);
+        recalcActiveChannels();
+    }
+    if (onListChanged)
+        onListChanged();
+}
+
+void ChainHost::destroySlot(std::unique_ptr<Slot> slot)
+{
+    if (slot == nullptr)
+        return;
+    slot->editor.reset();
+    if (slot->instance != nullptr)
+        slot->instance->releaseResources();
+    slot->instance.reset();
+}
+
+void ChainHost::recalcActiveChannels()
+{
+    int ch = obsChannels;
+    for (auto& s : slots)
+        ch = juce::jmax(ch, s->numChannels);
+    activeChannels = juce::jmin(ch, maxChannels);
+}
+
+//==============================================================================
+bool ChainHost::addPlugin(const juce::PluginDescription& desc, juce::String& errorMessage)
+{
+    auto slot = createSlot(desc, nullptr, errorMessage);
+    if (slot == nullptr || slot->instance == nullptr)
+        return false;
+
+    {
+        const juce::ScopedLock sl(processLock);
+        slots.push_back(std::move(slot));
+        recalcActiveChannels();
+    }
+    notifyChanged();
+    return true;
+}
+
+void ChainHost::removeSlot(int index)
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return;
+
+    slots[(size_t)index]->editor.reset();
+
+    std::unique_ptr<Slot> removed;
+    {
+        const juce::ScopedLock sl(processLock);
+        removed = std::move(slots[(size_t)index]);
+        slots.erase(slots.begin() + index);
+        recalcActiveChannels();
+    }
+    destroySlot(std::move(removed)); // ロックの外で破棄
+    notifyChanged();
+}
+
+void ChainHost::moveSlot(int from, int to)
+{
+    const int n = (int)slots.size();
+    if (!juce::isPositiveAndBelow(from, n) || !juce::isPositiveAndBelow(to, n) || from == to)
+        return;
+
+    {
+        const juce::ScopedLock sl(processLock);
+        auto item = std::move(slots[(size_t)from]);
+        slots.erase(slots.begin() + from);
+        slots.insert(slots.begin() + to, std::move(item));
+    }
+    notifyChanged();
+}
+
+void ChainHost::setBypassed(int index, bool shouldBypass)
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return;
+    slots[(size_t)index]->bypassed = shouldBypass;
+    notifyChanged();
+}
+
+void ChainHost::openEditor(int index)
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return;
+
+    auto& s = *slots[(size_t)index];
+    if (s.instance == nullptr)
+        return;
+
+    if (s.editor != nullptr)
+    {
+        s.editor->setVisible(true);
+        s.editor->toFront(true);
+        return;
+    }
+
+    juce::AudioProcessorEditor* ed = nullptr;
+    if (s.instance->hasEditor())
+        ed = s.instance->createEditorAndMakeActive();
+    if (ed == nullptr)
+        ed = new juce::GenericAudioProcessorEditor(*s.instance); // 専用 GUI が無いプラグイン用
+
+    Slot* sp = &s;
+    s.editor = std::make_unique<PluginEditorWindow>(s.desc.name, ed, [this, sp] {
+        sp->editor.reset();
+        notifyChanged(); // パラメータを触った可能性があるので状態を保存し直す
+    });
+
+    if (onListChanged)
+        onListChanged();
+}
+
+//==============================================================================
+ChainHost::SlotInfo ChainHost::getSlotInfo(int index) const
+{
+    SlotInfo info;
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return info;
+
+    const auto& s = *slots[(size_t)index];
+    info.name = s.desc.name;
+    info.manufacturer = s.desc.manufacturerName;
+    info.bypassed = s.bypassed.load();
+    info.missing = (s.instance == nullptr);
+    info.editorOpen = (s.editor != nullptr);
+    info.latencySamples = (s.instance != nullptr) ? s.instance->getLatencySamples() : 0;
+    info.sidechainChannels = s.sideChannels;
+    return info;
+}
+
+int ChainHost::getTotalLatencySamples() const
+{
+    int total = 0;
+    for (auto& s : slots)
+        if (s->instance != nullptr && !s->bypassed.load())
+            total += s->instance->getLatencySamples();
+    return total;
+}
+
+juce::String ChainHost::describe() const
+{
+    if (slots.empty())
+        return U8S("(プラグインなし)");
+
+    juce::StringArray lines;
+    for (int i = 0; i < (int)slots.size(); ++i)
+    {
+        const auto info = getSlotInfo(i);
+        juce::String line = juce::String(i + 1) + ". " + info.name;
+        if (info.manufacturer.isNotEmpty())
+            line << " (" << info.manufacturer << ")";
+        if (info.missing)
+            line << U8S(" [読み込み失敗]");
+        else if (info.bypassed)
+            line << U8S(" [バイパス]");
+        if (info.sidechainChannels > 0)
+            line << U8S(" [サイドチェーン]");
+        lines.add(line);
+    }
+    return lines.joinIntoString("\n");
+}
+
+//==============================================================================
+// 保存形式:
+// <OBS_VST3_CHAIN version="1">
+//   <SLOT bypass="0" state="(MemoryBlock の base64)"><PLUGIN .../></SLOT>
+//   ...
+// </OBS_VST3_CHAIN>
+juce::String ChainHost::saveState()
+{
+    juce::XmlElement root("OBS_VST3_CHAIN");
+    root.setAttribute("version", 1);
+
+    for (auto& s : slots)
+    {
+        auto* e = root.createNewChildElement("SLOT");
+        e->setAttribute("bypass", s->bypassed.load());
+
+        juce::MemoryBlock mb;
+        if (s->instance != nullptr)
+            s->instance->getStateInformation(mb);
+        else
+            mb = s->pendingState;
+        e->setAttribute("state", mb.toBase64Encoding());
+
+        if (auto d = s->desc.createXml())
+            e->addChildElement(d.release());
+    }
+
+    const auto text = root.toString(juce::XmlElement::TextFormat().singleLine().withoutHeader());
+    {
+        const juce::ScopedLock sl(cacheLock);
+        cachedState = text;
+    }
+    return text;
+}
+
+juce::String ChainHost::getCachedState() const
+{
+    const juce::ScopedLock sl(cacheLock);
+    return cachedState;
+}
+
+void ChainHost::restoreState(const juce::String& xmlText)
+{
+    // いったん空にする
+    for (auto& s : slots)
+        s->editor.reset();
+
+    std::vector<std::unique_ptr<Slot>> old;
+    {
+        const juce::ScopedLock sl(processLock);
+        old.swap(slots);
+        recalcActiveChannels();
+    }
+    for (auto& s : old)
+        destroySlot(std::move(s));
+
+    {
+        const juce::ScopedLock sl(cacheLock);
+        cachedState = xmlText;
+    }
+
+    if (xmlText.trim().isEmpty())
+    {
+        if (onListChanged)
+            onListChanged();
+        return;
+    }
+
+    auto root = juce::parseXML(xmlText);
+    if (root == nullptr || !root->hasTagName("OBS_VST3_CHAIN"))
+    {
+        DBG("MadoiTotemPole: invalid chain state");
+        return;
+    }
+
+    std::vector<std::unique_ptr<Slot>> loaded;
+    for (auto* e : root->getChildWithTagNameIterator("SLOT"))
+    {
+        auto* pd = e->getChildByName("PLUGIN");
+        if (pd == nullptr)
+            continue;
+
+        juce::PluginDescription desc;
+        if (!desc.loadFromXml(*pd))
+            continue;
+
+        juce::MemoryBlock mb;
+        mb.fromBase64Encoding(e->getStringAttribute("state"));
+
+        juce::String err;
+        auto slot = createSlot(desc, &mb, err);
+        if (slot == nullptr)
+            continue;
+        if (slot->instance == nullptr)
+        {
+            DBG("MadoiTotemPole: failed to load " << desc.name << ": " << err);
+        }
+
+        slot->bypassed = e->getBoolAttribute("bypass", false);
+        loaded.push_back(std::move(slot));
+    }
+
+    {
+        const juce::ScopedLock sl(processLock);
+        slots.swap(loaded);
+        recalcActiveChannels();
+    }
+
+    if (onListChanged)
+        onListChanged();
+}
+
+//==============================================================================
+void ChainHost::showWindow(const juce::String& title)
+{
+    if (window == nullptr)
+        window = std::make_unique<ChainWindow>(*this, title);
+    else
+        window->setName(title);
+
+    window->setVisible(true);
+    window->toFront(true);
+}
+
+void ChainHost::notifyChanged()
+{
+    saveState(); // キャッシュ更新
+
+    if (onListChanged)
+        onListChanged();
+
+    if (!detached && changedCallback)
+        changedCallback();
+}
+
+} // namespace vst3host

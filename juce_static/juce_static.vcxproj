@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    JUCE モジュールを静的ライブラリとしてビルドする。
+    ソースの一覧は JUCE 9.0.6 のもの。JUCE を更新してファイル構成が変わったら
+    tools\update-juce-sources.ps1 を実行して一覧を作り直す(VS は閉じてから)。
+  -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{308F7B5F-BC90-4A47-A8C6-B458A279B118}</ProjectGuid>
+    <RootNamespace>juce_static</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <UseDebugLibraries>true</UseDebugLibraries>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="..\Common.props" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Label="JuceSources">
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_core\juce_core.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_core\juce_core_CompilationTime.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_core\juce_core_zlib.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_events\juce_events.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_data_structures\juce_data_structures.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_Harfbuzz.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_Sheenbidi.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libjpg_1.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libjpg_2.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libjpg_3.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libpng.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dec.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_dec.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_dec_avx2.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_dec_sse41.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_enc.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_enc_avx2.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_dsp_enc_sse41.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_enc.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_sharpyuv.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_libwebp_utils.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_graphics\juce_graphics_lunasvg.c" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_basics\juce_gui_basics.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_basics\juce_gui_basics_2.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_basics\juce_gui_basics_3.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_basics\juce_gui_basics_4.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_basics\juce_gui_basics_5.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_gui_extra\juce_gui_extra.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_audio_basics\juce_audio_basics.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_audio_processors_headless\juce_audio_processors_headless.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_audio_processors_headless\juce_audio_processors_headless_ara.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_audio_processors_headless\juce_audio_processors_headless_lv2_libs.cpp" />
+    <ClCompile Include="$(JUCE_DIR)\modules\juce_audio_processors\juce_audio_processors.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
