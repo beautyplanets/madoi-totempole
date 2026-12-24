@@ -1,6 +1,6 @@
 # MadoiTotemPole
 
-OBS Studio 用の音声フィルタ。VST3 プラグインを複数直列につないで処理する、VST3プラグインホスト for OBS Studio。旧名: obs-vst3-host。
+OBS Studio 用の音声フィルタ。VST3 プラグインを複数直列につないで処理する、VST3プラグインホスト for OBS Studio。
 VST3 のホスト処理には JUCE を使用。
 
 > An OBS Studio audio filter that hosts a chain of 64-bit VST3 plug-ins. Windows x64, OBS Studio 33.0 or later. The UI is in Japanese and English.
@@ -14,9 +14,6 @@ VST3 のホスト処理には JUCE を使用。
 - 対応: Windows 10 / 11(64bit)、OBS Studio 33.0 以降。32.x 以前では読み込まれない
 - 署名をしていないため、Windows の SmartScreen が警告を出すことがある。「詳細情報」→「実行」で進む
 - アンインストールは Windows の「設定」→「アプリ」→「MadoiTotemPole」。設定(`%APPDATA%\obs-studio\plugin_config\MadoiTotemPole`)は残る
-- 旧名(obs-vst3-host)の版が入っていれば、インストーラーが外す。フィルタの種類は同じなので、シーンコレクションのフィルタとチェーンはそのまま使える。
-  設定(スキャン対象フォルダ、プラグイン一覧、無視リスト)は、初回の起動時に `plugin_config\obs-vst3-host` から写す(元のファイルも残る)
-- 名前の変わった MadoiVoice のプラグイン(SplineEQ → MadoiBendEQ、MadoiAutoKey → MadoiAutoAdapt、MadoiDeRoom → MadoiDeRev)がチェーンに入っていれば、新しいファイルへ自動でつなぎ直す
 
 以下は開発者向けの情報も含む。
 
