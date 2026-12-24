@@ -114,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   # 手動実行でバージョンを入れたときと、タグ(v0.1.0 など)を push したときだけ、下書きのリリースを作る。
-  # 公開は GitHub の画面で行う(手動実行の場合、タグは公開したときに付く)
+  # 説明文は .github/release-notes.md(版を上げるときに書き換える)。公開は GitHub の画面で行う(手動実行の場合、タグは公開したときに付く)
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
     needs: build
@@ -122,6 +122,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: installer
@@ -137,4 +138,4 @@ jobs:
             echo "release $TAG already exists"
             exit 0
           fi
-          gh release create "$TAG" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" --generate-notes
+          gh release create "$TAG" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" --notes-file ../.github/release-notes.md
