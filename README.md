@@ -1,133 +1,81 @@
+![MadoiTotemPole: VST3 プラグインを、積み重ねて使う。OBS Studio 用の音声フィルタ](docs/images/banner.png)
+
 # MadoiTotemPole
 
-OBS Studio 用の音声フィルタ。VST3 プラグインを複数直列につないで処理する、VST3プラグインホスト for OBS Studio。
-VST3 のホスト処理には JUCE を使用。
+**OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ねてかけられる、無料の音声フィルタです。**
 
-> An OBS Studio audio filter that hosts a chain of 64-bit VST3 plug-ins. Windows x64, OBS Studio 33.0 or later. The UI is in Japanese and English.
+ノイズを切る、声の大きさをそろえる、リバーブをかける。音楽制作ソフトで使うようなエフェクトを、OBS の中だけで使えます。
 
-## インストール
-
-1. [Releases](https://github.com/beautyplanets/madoi-totempole/releases) から `MadoiTotemPole-(バージョン)-setup.exe` をダウンロードする
-2. OBS を閉じてから実行する。途中の画面では、普通は「通常版」のまま進む(OBS を標準と違うフォルダに入れていても同じ)。OBS のフォルダに `portable_mode.txt` がある場合だけ「ポータブル版」を選び、OBS のフォルダを指定する
-3. OBS を起動し、音声ソースの「フィルタ」→「+」→「MadoiTotemPole」(使い方は「3. 使い方」)
-
-- 対応: Windows 10 / 11(64bit)、OBS Studio 33.0 以降。32.x 以前では読み込まれない
-- 署名をしていないため、Windows の SmartScreen が警告を出すことがある。「詳細情報」→「実行」で進む
-- アンインストールは Windows の「設定」→「アプリ」→「MadoiTotemPole」。設定(`%APPDATA%\obs-studio\plugin_config\MadoiTotemPole`)は残る
-
-以下は開発者向けの情報も含む。
-
-- ビルド環境: Visual Studio 2022(v143)、x64 のみ
-- 対象: OBS Studio 33.0 以降(33.0.1 で確認)、JUCE 9.0.6
-- ポータブル版 OBS では `DEPLOY_DIR` を `<OBSフォルダ>\plugins\MadoiTotemPole` にする
-- `/utf-8` は使っていない。ソースは BOM 付き UTF-8。JUCE 側の C4819 警告は抑止している
-
-## 1. 用意するもの
-
-| もの | 入手先 | 置き場所(既定) |
-|---|---|---|
-| Visual Studio 2022 | 「C++ によるデスクトップ開発」ワークロード(Windows 10/11 SDK を含む) | ― |
-| JUCE 9.x(9.0.6 推奨) | https://github.com/juce-framework/JUCE/releases から Source code (zip) | `external\JUCE` |
-| OBS Studio のソース | https://github.com/obsproject/obs-studio/releases から **インストール済み OBS と同じバージョン** の Source code (zip) | `external\obs-studio` |
-| インストール済み OBS Studio | 普段使っているもの | 自動で探す(インストーラーが書くレジストリ → `C:\Program Files\obs-studio` → Steam 版)。ポータブル版などは `Paths.user.props` の `OBS_DIR` で指定 |
-
-置いた後のフォルダ構成:
-
-```
-MadoiTotemPole\
-  MadoiTotemPole.sln
-  Paths.props
-  external\
-    JUCE\modules\juce_core\...            ← JUCE の zip を展開してフォルダ名を JUCE に
-    obs-studio\libobs\obs-module.h ...    ← OBS ソースの zip を展開してフォルダ名を obs-studio に
+```mermaid
+flowchart LR
+  subgraph B["MadoiTotemPole(OBS のフィルタ 1 つ)"]
+    direction LR
+    P1["ノイズを切る"] --> P2["音質を整える"] --> P3["音量をそろえる"]
+  end
+  A["マイク"] --> B --> C["配信・録画"]
 ```
 
-- OBS のソースはヘッダ(`libobs`)を使うだけなので、サブモジュールは不要(zip で十分)。
-- `obs.lib` はビルド時に、インストール済みの `obs.dll` から自動生成する(`tools\make-obs-lib.ps1`)。OBS 本体をビルドする必要はない。
-- 場所を変える場合は `Paths.props` を書き換えるか、同じフォルダに `Paths.user.props` を作って上書きする。
+> **English:** A free OBS Studio audio filter that runs a chain of 64-bit VST3 plug-ins on any audio source. Windows x64, OBS Studio 33.0 or later. The UI is in Japanese and English.
+> Install it from [Releases](https://github.com/beautyplanets/madoi-totempole/releases), then add **MadoiTotemPole** from *Filters* of an audio source, scan your plug-ins, and add them to the chain.
 
-```xml
-<!-- Paths.user.props の例 -->
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <PropertyGroup>
-    <JUCE_DIR>D:\libs\JUCE</JUCE_DIR>
-    <OBS_SRC_DIR>D:\libs\obs-studio-33.0.1</OBS_SRC_DIR>
-  </PropertyGroup>
-</Project>
-```
+## できること
 
-> **バージョンに注意**: OBS は「自分より新しい libobs のヘッダでビルドされたプラグイン」を読み込まない。
-> ソースのバージョンは、インストール済み OBS(ヘルプ → バージョン情報)と同じか、それより古いものにする。
+- **重ねる**: 1 つのフィルタに VST3 プラグインを並べて、上から順にかける。順番の入れ替えも、1 つずつの一時オフもできる
+- **覚える**: 並べた内容とつまみの位置は、OBS のシーンコレクションに保存される
+- **安全に探す**: プラグインを探す作業は OBS とは別に行う。途中で落ちるプラグインがあっても OBS は無事で、次から自動で避ける
+- **しゃべっている間だけ BGM を下げる**: ほかのソースの音に反応させられる([サイドチェーン](#サイドチェーン別のソースの音をキーにする))
+- **歌と伴奏のズレを直す**: 2 つのソースのズレを測って、早い方を遅らせる([出力タイミング](#出力タイミング2-ラインの同期))
 
-## 2. ビルド
+## 必要なもの
 
-1. `MadoiTotemPole.sln` を開く
-2. 構成を `Release | x64` にする(デバッグするときは `Debug | x64`)
-3. ビルド
+- Windows 10 / 11(64bit)
+- OBS Studio 33.0 以降(32.x 以前では読み込まれません)
+- 使いたい VST3 プラグイン(64bit)。MadoiTotemPole は「入れ物」なので、エフェクト本体は付いていません
 
-- 初回は JUCE のビルドに数分かかる(`juce_static` プロジェクト)。2 回目以降は差分だけ。
-- パスが間違っていると、ビルド開始時に日本語のエラーメッセージが出る。
+まだプラグインを持っていなければ、同じ作者の無料プラグイン集 **[MadoiVoice](https://github.com/beautyplanets/madoi-voice)** をどうぞ。声の配信に使うものがひととおり入っています。
 
-ビルド後は次の場所にコピーされる:
+## はじめかた
 
-- `dist\MadoiTotemPole\` … 配布用の一式
-- `C:\ProgramData\obs-studio\plugins\MadoiTotemPole\` … OBS が読み込む場所(`Paths.props` の `DEPLOY_TO_OBS` で無効にできる)
+### 1. インストールする
 
-```
-MadoiTotemPole\
-  MadoiTotemPole.dll
-  MadoiTotemPoleScanner.exe
-  data\locale\en-US.ini, ja-JP.ini
-```
+1. [Releases](https://github.com/beautyplanets/madoi-totempole/releases) から `MadoiTotemPole-(バージョン)-setup.exe` をダウンロードします
+2. OBS を閉じて、実行します
+3. OBS の種類を聞かれたら、「通常版」のまま進めます(OBS のフォルダに `portable_mode.txt` があるときだけ「ポータブル版」)
 
-OBS の起動中は DLL がロックされているため、コピーに失敗して警告が出る(ビルド自体は成功扱い)。OBS を閉じてからビルドする。
-権限エラーになる場合は、一度だけ管理者として VS を起動してビルドするか、`dist` の中身を手でコピーする。
+> 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」で進めます。署名をしていないソフトに出る警告です。
 
-### インストーラーを作る
+### 2. マイクにフィルタを付ける
 
-[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 以降を入れて(`winget install JRSoftware.InnoSetup`)、`tools\make-installer.cmd` を実行する。
-Release のビルドからまとめて行い、`build\installer\` に exe ができる。
-GitHub では、`v0.1.0` のようなタグを push すると、同じものを自動で作って下書きのリリースに載せる(`.github\workflows\build.yml`)。
+1. OBS を起動し、「音声ミキサー」やソース一覧のマイクから「フィルタ」を開きます
+2. 左下の「+」から「MadoiTotemPole (VST3 プラグインホスト)」を選びます
 
-### デバッグ
+### 3. プラグインを探す(最初の 1 回だけ)
 
-`MadoiTotemPole` をスタートアッププロジェクトにして F5 を押すと、`obs64.exe` が起動してアタッチされた状態になる。
-Debug ビルドでは JUCE の `jassert` で止まることがある(多くはプラグイン側の問題の検知なので、続行してよい)。
+1. 「プラグイン一覧 / スキャン...」を押します
+2. 「スキャン対象フォルダ」タブで「このフォルダ群をスキャン」を押します
 
-## 3. 使い方
+普通の場所(`C:\Program Files\Common Files\VST3`)に入れたプラグインは、これで見つかります。新しいプラグインを入れたときは、もう一度スキャンします。
 
-1. OBS で音声ソース(マイクなど)を右クリック → フィルタ → 「+」→「MadoiTotemPole」
-2. 「プラグイン一覧 / スキャン...」→「スキャン対象フォルダ」タブでフォルダを確認し、「このフォルダ群をスキャン」
-   (フォルダの追加・削除はその場で保存される)
-3. 「プラグインチェーンを開く...」→「追加...」でプラグインを選ぶ。上から順に処理される
-4. 行をダブルクリック、または「エディタを開く」でプラグインの画面を開く
+### 4. プラグインを並べる
 
-- チェーンの構成と各プラグインの状態は、OBS のシーンコレクションに保存される。
-- プラグイン一覧は `%APPDATA%\obs-studio\plugin_config\MadoiTotemPole\known-plugins.xml` に保存される。
-- 前回の起動時に読み込めなかったプラグインは「[読み込み失敗]」と表示し、状態はそのまま保持する(再インストールすれば復帰する)。
+1. 「プラグインチェーンを開く...」→「追加...」で、使うプラグインを選びます。上から順にかかります
+2. 行をダブルクリックすると、そのプラグインの画面が開きます
 
-### スキャンと無視リスト
+マイクに話しかけて、音が変われば完了です。何から入れるか迷ったら、[MadoiVoice の「最初のおすすめ」](https://github.com/beautyplanets/madoi-voice#最初のおすすめ)を見てください。
 
-- スキャンは `MadoiTotemPoleScanner.exe`(DLL と同じフォルダ)が 1 ファイルずつ別プロセスで行う。プラグインが落ちても固まっても OBS は無事。
-- 読み込む前に必ずログへ書く(`scan.log`、1 行ごとに閉じるので直後に落ちても残る)。OBS のログにも同じ内容が出る。
-- クラッシュ・60 秒無応答・情報が取れなかったプラグインは、無視リスト(`ignore-list.txt`)に理由付きで追記され、以後のスキャンでは読み込まない。
-- 無視リストはスキャン画面の上半分に表示される。対象プラグインを更新したら、チェックを付けて「チェックした項目を再チェック」。
-  落ちずに情報が取れたら無視リストから外れ、プラグイン一覧に登録される。失敗したらリストに残る。
-- スキャンは差分で行う。前回から中身(バンドルなら `Contents\x86_64-win` の DLL と `moduleinfo.json` のサイズ・更新時刻)が変わっていないファイルは読み込まない。
-  記録は `scan-cache.txt`。プラグインを更新したのに反映されないときは「全部スキャンし直す」ボタンで、すべて読み込み直す。
-- `ignore-list.txt` は手で編集してもよい(1 行 1 パス、`#` で始まる行はコメント)。画面には数秒で反映される。
-- `MadoiTotemPoleScanner.exe` が無い場合は OBS 内でスキャンする。その場合も「スキャン中」の印を残すので、OBS ごと落ちたら次回起動時にそのプラグインが無視リストに入る。
+## 困ったとき
 
-VST3(64bit)専用。ほかの形式と 32bit のプラグインには対応しない。
-
-ファイルの場所(すべて `%APPDATA%\obs-studio\plugin_config\MadoiTotemPole\`):
-
-| ファイル | 内容 |
+| こんなとき | 確かめること |
 |---|---|
-| `known-plugins.xml` | スキャン済みのプラグイン一覧 |
-| `ignore-list.txt` | 無視リスト |
-| `scan-cache.txt` | 差分スキャンの記録(消すと、次のスキャンは更新時刻だけで判断する) |
-| `scan.log` / `scan.old.log` | スキャンのログ(1MB を超えたら old に回す) |
+| 「+」に MadoiTotemPole が出ない | OBS が 33.0 以降か(「ヘルプ」→「バージョン情報」)。通常版の OBS に「ポータブル版」で入れていないか。入れ直すと直せる |
+| 使いたいプラグインが一覧に無い | 64bit の VST3 か(VST2 と 32bit は使えない)。入れた場所が「スキャン対象フォルダ」にあるか。「無視リスト」タブに入っていないか |
+| プラグインを更新したのに変わらない | スキャン画面の「全部スキャンし直す」を押す |
+| 「[読み込み失敗]」と出る | そのプラグインが見つからない。入れ直すと、設定ごと元に戻る |
+| 声が映像より遅れる | 先読みするプラグインの分だけ遅れる。遅れはチェーンの画面の「合計レイテンシ」に出る |
+
+アンインストールは、Windows の「設定」→「アプリ」→「MadoiTotemPole」から。設定(`%APPDATA%\obs-studio\plugin_config\MadoiTotemPole`)は残ります。
+
+## 詳しい使い方
 
 ### サイドチェーン(別のソースの音をキーにする)
 
@@ -173,39 +121,44 @@ VST3(64bit)専用。ほかの形式と 32bit のプラグインには対応し�
   メディアソースなど時刻の基準が違うソースでは、音が届いた時刻で代用する(誤差が数 ms〜十数 ms 出ることがある。結果にその旨が出る)
 - 常時の自動追従はしていない。歌っている間はマイクに伴奏が入らないので測れず、ディレイが勝手に動くと音が揺れるため
 
-## 4. 構成
+### スキャンと無視リスト
 
-```
-src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、フィルタのコールバック)
-            OutputSync.h は libobs にも JUCE にも依存しない(出力ディレイとズレの解析)
-src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard)
-src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
-            両者の境界は HostApi.h(どちらのヘッダにも依存しない)
-shim\       obsconfig.h(OBS のビルド時に生成されるヘッダの代わり)
-juce_static JUCE モジュールの静的ライブラリ(ソースはワイルドカードで JUCE_DIR から拾う)
-tools\      obs.lib の生成、ビルド後のコピー
-```
+- スキャンは `MadoiTotemPoleScanner.exe`(DLL と同じフォルダ)が 1 ファイルずつ別プロセスで行う。プラグインが落ちても固まっても OBS は無事。
+- 読み込む前に必ずログへ書く(`scan.log`、1 行ごとに閉じるので直後に落ちても残る)。OBS のログにも同じ内容が出る。
+- クラッシュ・60 秒無応答・情報が取れなかったプラグインは、無視リスト(`ignore-list.txt`)に理由付きで追記され、以後のスキャンでは読み込まない。
+- 無視リストはスキャン画面の上半分に表示される。対象プラグインを更新したら、チェックを付けて「チェックした項目を再チェック」。
+  落ちずに情報が取れたら無視リストから外れ、プラグイン一覧に登録される。失敗したらリストに残る。
+- スキャンは差分で行う。前回から中身(バンドルなら `Contents\x86_64-win` の DLL と `moduleinfo.json` のサイズ・更新時刻)が変わっていないファイルは読み込まない。
+  記録は `scan-cache.txt`。プラグインを更新したのに反映されないときは「全部スキャンし直す」ボタンで、すべて読み込み直す。
+- `ignore-list.txt` は手で編集してもよい(1 行 1 パス、`#` で始まる行はコメント)。画面には数秒で反映される。
+- `MadoiTotemPoleScanner.exe` が無い場合は OBS 内でスキャンする。その場合も「スキャン中」の印を残すので、OBS ごと落ちたら次回起動時にそのプラグインが無視リストに入る。
 
-スレッドについて:
+ファイルの場所(すべて `%APPDATA%\obs-studio\plugin_config\MadoiTotemPole\`):
 
-- JUCE のメッセージスレッドは OBS の UI(Qt)スレッドと同じ。Qt のイベントループが Win32 メッセージを配送するので、JUCE のウィンドウもそのまま動く。
-- `filter_audio`(音声スレッド)はロックを TryLock で取る。UI でチェーンを編集している最中のごく短い間だけ、素通し(無加工)になる。
-- OBS はフィルタの破棄を別スレッドで行うことがあるため、VST3 の破棄はメッセージスレッドに回している。
+| ファイル | 内容 |
+|---|---|
+| `known-plugins.xml` | スキャン済みのプラグイン一覧 |
+| `ignore-list.txt` | 無視リスト |
+| `scan-cache.txt` | 差分スキャンの記録(消すと、次のスキャンは更新時刻だけで判断する) |
+| `scan.log` / `scan.old.log` | スキャンのログ(1MB を超えたら old に回す) |
 
-## 5. 制限・注意
+## 制限・注意
 
 - スキャンは別プロセスだが、チェーンに入れたプラグインの実行は OBS のプロセス内。実行中にプラグインが落ちると OBS も落ちる。
 - 先読みするプラグイン(リミッター等)のレイテンシ分は、そのソースの中では補正しない(OBS には遅延補正の仕組みが無い)。ほかのソースと揃えるには、同期グループか出力ディレイを使う(「出力タイミング」の節)。
 - プラグインのパラメータは、エディタを閉じたとき・チェーン変更時・シーンコレクション保存時に保存される。
-- JUCE 9 より前(`juce_audio_processors_headless` が無いバージョン)には対応していない。
 
-## 6. ライセンス
+## 開発者向け
+
+ビルドのしかたとソースの構成は [BUILDING.md](BUILDING.md) にあります。
+
+## ライセンス
 
 [GNU AGPL v3.0](LICENSE)(Copyright (c) 2026 Madoi Mihoshi)。JUCE(AGPLv3)と libobs(GPLv2 以降)を使っているため。
 使っているソフトウェアの一覧は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 出力タイミングのズレは、2 つの音の包絡線の立ち上がりどうしの相互相関で求める(一般的な手法に基づく独自実装)。
 
-## 7. 商標
+## 商標
 
 OBS Studio は OBS Project の商標、VST は Steinberg Media Technologies GmbH の商標です。本製品は各社・各団体と提携・承認関係にありません。

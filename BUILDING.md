@@ -1,0 +1,99 @@
+# MadoiTotemPole のビルド(開発者向け)
+
+使うだけなら、ビルドは要らない。[README](README.md) の「はじめかた」を参照。
+
+- ビルド環境: Visual Studio 2022(v143)、x64 のみ
+- 対象: OBS Studio 33.0 以降(33.0.1 で確認)、JUCE 9.0.6
+- ポータブル版 OBS では `DEPLOY_DIR` を `<OBSフォルダ>\plugins\MadoiTotemPole` にする
+- `/utf-8` は使っていない。ソースは BOM 付き UTF-8。JUCE 側の C4819 警告は抑止している
+
+## 1. 用意するもの
+
+| もの | 入手先 | 置き場所(既定) |
+|---|---|---|
+| Visual Studio 2022 | 「C++ によるデスクトップ開発」ワークロード(Windows 10/11 SDK を含む) | ― |
+| JUCE 9.x(9.0.6 推奨) | https://github.com/juce-framework/JUCE/releases から Source code (zip) | `external\JUCE` |
+| OBS Studio のソース | https://github.com/obsproject/obs-studio/releases から **インストール済み OBS と同じバージョン** の Source code (zip) | `external\obs-studio` |
+| インストール済み OBS Studio | 普段使っているもの | 自動で探す(インストーラーが書くレジストリ → `C:\Program Files\obs-studio` → Steam 版)。ポータブル版などは `Paths.user.props` の `OBS_DIR` で指定 |
+
+置いた後のフォルダ構成:
+
+```
+MadoiTotemPole\
+  MadoiTotemPole.sln
+  Paths.props
+  external\
+    JUCE\modules\juce_core\...            ← JUCE の zip を展開してフォルダ名を JUCE に
+    obs-studio\libobs\obs-module.h ...    ← OBS ソースの zip を展開してフォルダ名を obs-studio に
+```
+
+- OBS のソースはヘッダ(`libobs`)を使うだけなので、サブモジュールは不要(zip で十分)。
+- `obs.lib` はビルド時に、インストール済みの `obs.dll` から自動生成する(`tools\make-obs-lib.ps1`)。OBS 本体をビルドする必要はない。
+- 場所を変える場合は `Paths.props` を書き換えるか、同じフォルダに `Paths.user.props` を作って上書きする。
+
+```xml
+<!-- Paths.user.props の例 -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <JUCE_DIR>D:\libs\JUCE</JUCE_DIR>
+    <OBS_SRC_DIR>D:\libs\obs-studio-33.0.1</OBS_SRC_DIR>
+  </PropertyGroup>
+</Project>
+```
+
+> **バージョンに注意**: OBS は「自分より新しい libobs のヘッダでビルドされたプラグイン」を読み込まない。
+> ソースのバージョンは、インストール済み OBS(ヘルプ → バージョン情報)と同じか、それより古いものにする。
+
+## 2. ビルド
+
+1. `MadoiTotemPole.sln` を開く
+2. 構成を `Release | x64` にする(デバッグするときは `Debug | x64`)
+3. ビルド
+
+- 初回は JUCE のビルドに数分かかる(`juce_static` プロジェクト)。2 回目以降は差分だけ。
+- パスが間違っていると、ビルド開始時に日本語のエラーメッセージが出る。
+
+ビルド後は次の場所にコピーされる:
+
+- `dist\MadoiTotemPole\` … 配布用の一式
+- `C:\ProgramData\obs-studio\plugins\MadoiTotemPole\` … OBS が読み込む場所(`Paths.props` の `DEPLOY_TO_OBS` で無効にできる)
+
+```
+MadoiTotemPole\
+  MadoiTotemPole.dll
+  MadoiTotemPoleScanner.exe
+  data\locale\en-US.ini, ja-JP.ini
+```
+
+OBS の起動中は DLL がロックされているため、コピーに失敗して警告が出る(ビルド自体は成功扱い)。OBS を閉じてからビルドする。
+権限エラーになる場合は、一度だけ管理者として VS を起動してビルドするか、`dist` の中身を手でコピーする。
+
+### インストーラーを作る
+
+[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 以降を入れて(`winget install JRSoftware.InnoSetup`)、`tools\make-installer.cmd` を実行する。
+Release のビルドからまとめて行い、`build\installer\` に exe ができる。
+GitHub では、`v0.1.0` のようなタグを push すると、同じものを自動で作って下書きのリリースに載せる(`.github\workflows\build.yml`)。
+
+### デバッグ
+
+`MadoiTotemPole` をスタートアッププロジェクトにして F5 を押すと、`obs64.exe` が起動してアタッチされた状態になる。
+Debug ビルドでは JUCE の `jassert` で止まることがある(多くはプラグイン側の問題の検知なので、続行してよい)。
+
+## 3. 構成
+
+```
+src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、フィルタのコールバック)
+            OutputSync.h は libobs にも JUCE にも依存しない(出力ディレイとズレの解析)
+src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard)
+src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
+            両者の境界は HostApi.h(どちらのヘッダにも依存しない)
+shim\       obsconfig.h(OBS のビルド時に生成されるヘッダの代わり)
+juce_static JUCE モジュールの静的ライブラリ(ソースはワイルドカードで JUCE_DIR から拾う)
+tools\      obs.lib の生成、ビルド後のコピー
+```
+
+スレッドについて:
+
+- JUCE のメッセージスレッドは OBS の UI(Qt)スレッドと同じ。Qt のイベントループが Win32 メッセージを配送するので、JUCE のウィンドウもそのまま動く。
+- `filter_audio`(音声スレッド)はロックを TryLock で取る。UI でチェーンを編集している最中のごく短い間だけ、素通し(無加工)になる。
+- OBS はフィルタの破棄を別スレッドで行うことがあるため、VST3 の破棄はメッセージスレッドに回している。
