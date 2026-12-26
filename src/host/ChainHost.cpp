@@ -365,6 +365,12 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
     if (state != nullptr && state->getSize() > 0)
         instance->setStateInformation(state->getData(), (int)state->getSize());
 
+    {
+        // desc は保存したとき(追加したときはスキャンしたとき)の内容なので、版と作者名は今のファイルのものに直す
+        const auto now = instance->getPluginDescription();
+        slot->desc.version = now.version;
+        slot->desc.manufacturerName = now.manufacturerName;
+    }
     slot->instance = std::move(instance);
     prepareSlot(*slot);
     if (slot->numChannels <= 0 || slot->numChannels > maxChannels)
@@ -828,7 +834,7 @@ juce::String ChainHost::describeForDiagnostics() const
             << "\n";
     }
     float db = 0.0f;
-    if (getLoudnessDifference(db))
+    if (!slots.empty() && getLoudnessDifference(db))
         out << "\n" << text("DiagLoudness", (db >= 0.0f ? "+" : "") + juce::String(db, 1)) << "\n";
     return out.isEmpty() ? text("ChainNoPlugins") + "\n" : out;
 }
