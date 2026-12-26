@@ -59,6 +59,13 @@ void processChain(ChainHost& chain, float* const* planes, int numChannels, int n
 // true のとき、サイドチェーン入力を持つプラグインはその入力を有効にする。メッセージスレッドから呼ぶ
 void setChainSidechain(ChainHost& chain, bool enabled);
 
+// チェーン全体のオン / オフ。オフの間は、元の音をチェーンのレイテンシ分だけ遅らせて出す
+// (プラグインは動き続ける)。切り替えは 20ms でつなぐ。任意スレッド
+void setChainEnabled(ChainHost& chain, bool enabled);
+bool isChainEnabled(ChainHost& chain);
+// チェーンの画面でオン / オフが切り替えられたときに、メッセージスレッドで呼ばれるコールバック
+void setChainEnabledCallback(ChainHost& chain, std::function<void(bool)> cb);
+
 // チェーンの合計レイテンシ(サンプル数。バイパス中のプラグインは除く)。任意スレッド
 int chainLatencySamples(ChainHost& chain);
 
