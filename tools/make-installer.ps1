@@ -44,7 +44,9 @@ $expected = @(@('MadoiTotemPole.dll', 'MadoiTotemPoleScanner.exe') | ForEach-Obj
 $linked = 'MadoiTotemPole.dll', 'MadoiTotemPoleScanner.exe' | ForEach-Object { Join-Path $root "build\bin\x64\Release\$_" }
 @($expected) + @($linked) | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
 
-& $msbuild (Join-Path $root 'MadoiTotemPole.sln') /m /nologo /v:minimal '/p:Configuration=Release' '/p:Platform=x64' '/p:DEPLOY_TO_OBS=false' @MSBuildArgs
+$versionArgs = @()
+if ($Version) { $versionArgs += "/p:MadoiAppVersion=$Version" }
+& $msbuild (Join-Path $root 'MadoiTotemPole.sln') /m /nologo /v:minimal '/p:Configuration=Release' '/p:Platform=x64' '/p:DEPLOY_TO_OBS=false' @versionArgs @MSBuildArgs
 if ($LASTEXITCODE -ne 0) { throw "ビルドに失敗しました ($LASTEXITCODE)" }
 
 $missing = @($expected | Where-Object { -not (Test-Path -LiteralPath $_) })
