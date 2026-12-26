@@ -8,6 +8,7 @@
 #include "../host/HostApi.h"
 #include "OutputSync.h"
 #include "PropertiesLayout.h"
+#include "RemoteControl.h"
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -37,6 +39,10 @@ constexpr const char* kPresetIndexKey = "preset_index";  // 使っている番�
 constexpr const char* kPresetNameKey = "preset_name";    // 名前の入力欄
 constexpr const char* kPresetButtonPrefix = "preset_button_";
 constexpr int kNumPresets = 8;
+
+// ホットキーと外部制御
+constexpr const char* kEnabledKey = "chain_enabled";     // チェーン全体のオン / オフ(プリセットとは別)
+constexpr const char* kHotkeysKey = "hotkeys";           // ホットキーの割り当ての控え
 
 // 出力タイミング(2 ラインの同期)
 constexpr const char* kDelayKey = "output_delay_ms";     // 手動の出力ディレイ(ms)
@@ -115,6 +121,24 @@ struct FilterData
     Preset presets[kNumPresets];
     int presetIndex = 0;
     bool switching = false;      // UI スレッドのみ。読み込み中にもう一度押されたとき用
+
+    // ---- ホットキーと外部制御 ----
+    struct PresetHotkey
+    {
+        FilterData* f = nullptr;
+        int index = 0;
+        obs_hotkey_id id = OBS_INVALID_HOTKEY_ID;
+    };
+    PresetHotkey presetHotkeys[kNumPresets];
+    obs_hotkey_pair_id enabledHotkeys = OBS_INVALID_HOTKEY_PAIR_ID;
+    std::atomic<bool> hotkeysReady { false }; // 登録が済んだか(登録は video_tick で行う)
+    obs_data_t* savedHotkeys = nullptr;       // 登録するときに読む、前回の割り当て
+    obs_weak_source_t* parentWeak = nullptr;  // フィルタの付いているソース。g_groupMutex で保護
+    std::atomic<bool> stateDirty { true };    // 番号・名前・オン / オフのどれかが変わったかもしれない
+    bool reported = false;                    // 以下、video_tick のみ。最後に外へ知らせた状態
+    int reportedPreset = 0;
+    std::string reportedName;
+    bool reportedEnabled = true;
 
     // サイドチェーン(別のソースの音をキーにする)
     //  ソースの音は obs_source_add_audio_capture_callback で受け取り、リングにためて filter_audio で取り出す。
@@ -304,9 +328,9 @@ std::shared_ptr<obs_weak_source_t> makeWeak(obs_source_t* source)
                                               [](obs_weak_source_t* w) { obs_weak_source_release(w); });
 }
 
-std::string makeWindowTitle(FilterData* f)
+std::string makeWindowTitle(FilterData* f, const char* kind)
 {
-    std::string title = "VST3 Chain";
+    std::string title = kind;
     if (obs_source_t* parent = obs_filter_get_parent(f->context))
     {
         title += " - ";
@@ -646,6 +670,112 @@ std::string sync_status_text(FilterData* f)
 }
 
 //------------------------------------------------------------------------------
+// 調整ウィンドウ(JUCE 側)からの操作
+
+// 音声を持つソースの名前(parent は除く)
+std::vector<std::string> list_audio_sources(obs_source_t* parent)
+{
+    struct Enum
+    {
+        obs_source_t* parent;
+        std::vector<std::string> names;
+    } e { parent, {} };
+    obs_enum_sources(
+        [](void* param, obs_source_t* source) {
+            auto* ctx = static_cast<Enum*>(param);
+            const char* name = obs_source_get_name(source);
+            if (source != ctx->parent && (obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) != 0 && name && *name)
+                ctx->names.emplace_back(name);
+            return true;
+        },
+        &e);
+    return std::move(e.names);
+}
+
+void read_tune_state(FilterData* f, vst3host::TuneState& s)
+{
+    obs_data_t* settings = obs_source_get_settings(f->context);
+    s.delayMs = obs_data_get_double(settings, kDelayKey);
+    s.maxDelayMs = kMaxManualDelayMs;
+    s.group = obs_data_get_string(settings, kGroupKey);
+    s.measureRef = obs_data_get_string(settings, kMeasureRefKey);
+    if (s.measureRef == kSideNone)
+        s.measureRef.clear();
+    s.measureAuto = obs_data_get_bool(settings, kMeasureAutoKey);
+    obs_data_release(settings);
+
+    s.status = sync_status_text(f);
+    std::lock_guard<std::mutex> lock(f->measureMutex);
+    s.measuring = f->measureState == FilterData::Measure::Recording ||
+                  f->measureState == FilterData::Measure::Analyzing;
+    s.canApply = f->measureState == FilterData::Measure::Done && f->lastResult.ok && !f->lastResultApplied;
+}
+
+void apply_or_explain(FilterData* f)
+{
+    if (apply_last_result(f))
+        return;
+    std::lock_guard<std::mutex> lock(f->measureMutex);
+    if (f->measureState == FilterData::Measure::Done && f->lastResult.ok)
+        f->measureMessage = obs_module_text("SyncApplyNeedRef");
+}
+
+vst3host::TuneControls make_tune_controls(FilterData* f)
+{
+    // フィルタがまだあるときだけ fn を実行する(実行中は消えない)
+    auto alive = [f, weak = makeWeak(f->context)](auto&& fn) {
+        obs_source_t* src = obs_weak_source_get_source(weak.get());
+        if (!src)
+            return false;
+        fn(f);
+        obs_source_release(src);
+        return true;
+    };
+    // 設定を 1 つ書き換える。refresh なら、開いているプロパティ画面の表示も合わせる
+    auto change = [alive](auto&& write, bool refresh) {
+        alive([&](FilterData* filter) {
+            obs_data_t* s = obs_data_create();
+            write(s);
+            obs_source_update(filter->context, s);
+            obs_data_release(s);
+            if (refresh)
+                obs_source_update_properties(filter->context);
+        });
+    };
+
+    vst3host::TuneControls c;
+    c.read = [alive](vst3host::TuneState& s) { return alive([&](FilterData* filter) { read_tune_state(filter, s); }); };
+    c.listSources = [alive] {
+        std::vector<std::string> names;
+        alive([&](FilterData* filter) { names = list_audio_sources(obs_filter_get_parent(filter->context)); });
+        return names;
+    };
+    c.setDelay = [change](double ms, bool finished) {
+        change([&](obs_data_t* s) { obs_data_set_double(s, kDelayKey, ms); }, finished);
+    };
+    c.setGroup = [change](const std::string& name) {
+        change([&](obs_data_t* s) { obs_data_set_string(s, kGroupKey, name.c_str()); }, true);
+    };
+    c.setMeasureRef = [change](const std::string& name) {
+        change([&](obs_data_t* s) { obs_data_set_string(s, kMeasureRefKey, name.empty() ? kSideNone : name.c_str()); },
+               true);
+    };
+    c.setMeasureAuto = [change](bool on) {
+        change([&](obs_data_t* s) { obs_data_set_bool(s, kMeasureAutoKey, on); }, true);
+    };
+    c.startMeasure = [alive] {
+        alive([](FilterData* filter) { start_measure(filter); });
+    };
+    c.applyMeasure = [alive] {
+        alive([](FilterData* filter) {
+            apply_or_explain(filter);
+            obs_source_update_properties(filter->context);
+        });
+    };
+    return c;
+}
+
+//------------------------------------------------------------------------------
 // 設定の切り替え
 std::string get_string(obs_data_t* d, const char* key)
 {
@@ -712,6 +842,7 @@ void store_presets(FilterData* f, obs_data_t* settings)
     obs_data_set_array(settings, kPresetsKey, array);
     obs_data_array_release(array);
     obs_data_set_int(settings, kPresetIndexKey, f->presetIndex);
+    f->stateDirty = true;
 }
 
 void load_presets(FilterData* f, obs_data_t* settings)
@@ -941,6 +1072,8 @@ std::string diag_filter(FilterData* m, Aliases& sources, Aliases& groups)
                                                                                         : "DiagMonitorAndOutput"));
     }
     t += diag_line("DiagFilterOn", obs_module_text(obs_source_enabled(m->context) ? "DiagYes" : "DiagNo"));
+    if (m->chain)
+        t += diag_line("DiagChainOn", obs_module_text(vst3host::isChainEnabled(*m->chain) ? "DiagYes" : "DiagNo"));
 
     obs_data_t* settings = obs_source_get_settings(m->context);
     t += diag_line("DiagSidechain", diag_source_ref(get_string(settings, kSideKey), sources));
@@ -992,6 +1125,7 @@ std::string diagnostics_text(FilterData* f)
     t += vst3host::diagnosticsEnvironment();
     t += diag_line("DiagObs", obs_get_version_string());
     t += diag_line("DiagLanguage", obs_get_locale());
+    t += diag_line("DiagLoadTitle", obs_module_text("DiagLoadNote"));
     t += diag_line("DiagAudio", std::to_string((int)f->sampleRate) + " Hz, " + std::to_string(f->channels) + " ch");
 
     // このフィルタを先頭に、ほかのソースに付けたものも載せる(同期グループやサイドチェーンは相手も見ないと分からない)。
@@ -1048,17 +1182,339 @@ void reload_properties_after_click(FilterData* f)
     });
 }
 
-// ファイル選択の画面を出す処理を、押されたボタンの処理から抜けた後に行う。その間フィルタは消えない
-void run_with_dialog(FilterData* f, void (*action)(FilterData*))
+// 今の処理から抜けた後に、UI スレッドで action を行い、プロパティ画面を作り直す。その間フィルタは消えない。
+// f が生きていれば、任意のスレッドから呼べる(ファイル選択の画面を出すとき、ホットキー、外部制御で使う)
+void run_later(FilterData* f, std::function<void(FilterData*)> action)
 {
     auto weak = makeWeak(f->context);
-    proplayout::runLater([weak, f, action] {
+    proplayout::runLater([weak, f, action = std::move(action)] {
         if (obs_source_t* src = obs_weak_source_get_source(weak.get()))
         {
             action(f);
             obs_source_update_properties(src);
             obs_source_release(src);
         }
+    });
+}
+
+//------------------------------------------------------------------------------
+// ホットキーと外部制御(obs-websocket)
+
+// 番号の切り替えを頼む。任意のスレッドから呼べる(実際の切り替えは UI スレッドで後から行う)。
+// 戻り値: 受け付けられない理由。受け付けたら nullptr。
+// 配信中の押し間違いで空の番号を使い始めないように、画面のボタンと違って、未使用の番号には切り替えない
+const char* request_preset(FilterData* f, int index)
+{
+    if (index < 0 || index >= kNumPresets)
+        return "preset must be a number from 1 to 8";
+    if (!f->chainReady->load())
+        return "the chain is still loading";
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        if (!f->presets[index].used)
+            return "the preset is empty";
+    }
+    run_later(f, [index](FilterData* self) { switch_preset(self, index); });
+    return nullptr;
+}
+
+// チェーン全体のオン / オフ。音にはすぐ効き、設定と画面には後から反映する。任意のスレッドから呼べる
+void request_enabled(FilterData* f, bool enabled)
+{
+    vst3host::setChainEnabled(*f->chain, enabled);
+    run_later(f, [enabled](FilterData* self) {
+        obs_data_t* s = obs_data_create();
+        obs_data_set_bool(s, kEnabledKey, enabled);
+        obs_source_update(self->context, s);
+        obs_data_release(s);
+    });
+}
+
+void preset_hotkey(void* data, obs_hotkey_id, obs_hotkey_t*, bool pressed)
+{
+    if (!pressed)
+        return;
+    const auto* k = static_cast<const FilterData::PresetHotkey*>(data);
+    if (const char* reason = request_preset(k->f, k->index))
+        blog(LOG_INFO, "[MadoiTotemPole] hotkey for preset %d ignored: %s", k->index + 1, reason);
+}
+
+// オンとオフに同じキーを割り当てると、押すたびに切り替わる(OBS の仕組み。変化があったときだけ true を返す)
+bool set_enabled_hotkey(void* data, bool pressed, bool enabled)
+{
+    auto* f = static_cast<FilterData*>(data);
+    if (!pressed || vst3host::isChainEnabled(*f->chain) == enabled)
+        return false;
+    request_enabled(f, enabled);
+    return true;
+}
+
+bool enable_hotkey(void* data, obs_hotkey_pair_id, obs_hotkey_t*, bool pressed)
+{
+    return set_enabled_hotkey(data, pressed, true);
+}
+
+bool disable_hotkey(void* data, obs_hotkey_pair_id, obs_hotkey_t*, bool pressed)
+{
+    return set_enabled_hotkey(data, pressed, false);
+}
+
+void filter_renamed(void* data, calldata_t*)
+{
+    static_cast<FilterData*>(data)->stateDirty = true;
+}
+
+// 読み込んだフィルタは OBS の中で「非公開」のソースになり、ホットキーを登録できない。
+// そのため、フィルタの付いているソースの方に登録する(設定画面でも、そのソースの欄に出る)。
+// 作った時点ではどのソースに付くか分からないので、video_tick で行う
+void register_hotkeys(FilterData* f, obs_source_t* parent)
+{
+    if (!obs_obj_is_private(parent))
+    {
+        const std::string prefix = std::string("MadoiTotemPole.") + obs_source_get_uuid(f->context) + ".";
+        for (int i = 0; i < kNumPresets; ++i)
+        {
+            const std::string key = "preset_" + std::to_string(i + 1);
+            auto& k = f->presetHotkeys[i];
+            k.f = f;
+            k.index = i;
+            k.id = obs_hotkey_register_source(parent, (prefix + key).c_str(), key.c_str(), preset_hotkey, &k);
+            if (obs_data_array_t* a = f->savedHotkeys ? obs_data_get_array(f->savedHotkeys, key.c_str()) : nullptr)
+            {
+                obs_hotkey_load(k.id, a);
+                obs_data_array_release(a);
+            }
+        }
+        f->enabledHotkeys = obs_hotkey_pair_register_source(parent, (prefix + "on").c_str(), "on",
+                                                            (prefix + "off").c_str(), "off", enable_hotkey,
+                                                            disable_hotkey, f, f);
+        if (f->savedHotkeys)
+        {
+            obs_data_array_t* on = obs_data_get_array(f->savedHotkeys, "on");
+            obs_data_array_t* off = obs_data_get_array(f->savedHotkeys, "off");
+            obs_hotkey_pair_load(f->enabledHotkeys, on, off);
+            obs_data_array_release(on);
+            obs_data_array_release(off);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_groupMutex);
+        f->parentWeak = obs_source_get_weak_source(parent);
+    }
+    f->hotkeysReady = true;
+}
+
+void unregister_hotkeys(FilterData* f)
+{
+    if (!f->hotkeysReady)
+        return;
+    for (auto& k : f->presetHotkeys)
+        if (k.id != OBS_INVALID_HOTKEY_ID)
+            obs_hotkey_unregister(k.id);
+    if (f->enabledHotkeys != OBS_INVALID_HOTKEY_PAIR_ID)
+        obs_hotkey_pair_unregister(f->enabledHotkeys);
+}
+
+// 割り当ては OBS がソースの方に保存するが、フィルタを消して「元に戻す」と失われるので、フィルタの設定にも控える
+void save_hotkeys(FilterData* f, obs_data_t* settings)
+{
+    if (!f->hotkeysReady || f->enabledHotkeys == OBS_INVALID_HOTKEY_PAIR_ID)
+        return;
+    obs_data_t* data = obs_data_create();
+    obs_data_set_string(data, "uuid", obs_source_get_uuid(f->context));
+    auto put = [data](const std::string& key, obs_data_array_t* a) {
+        if (a)
+            obs_data_set_array(data, key.c_str(), a);
+        obs_data_array_release(a);
+    };
+    for (int i = 0; i < kNumPresets; ++i)
+        put("preset_" + std::to_string(i + 1), obs_hotkey_save(f->presetHotkeys[i].id));
+    obs_data_array_t *on = nullptr, *off = nullptr;
+    obs_hotkey_pair_save(f->enabledHotkeys, &on, &off);
+    put("on", on);
+    put("off", off);
+    obs_data_set_obj(settings, kHotkeysKey, data);
+    obs_data_release(data);
+}
+
+// ホットキーの設定画面に出す文字。フィルタの名前とプリセットの名前を入れる
+void describe_hotkeys(FilterData* f)
+{
+    if (f->enabledHotkeys == OBS_INVALID_HOTKEY_PAIR_ID)
+        return;
+    std::string label = obs_source_get_name(f->context);
+    const std::string standard = obs_module_text("FilterName");
+    if (label.compare(0, standard.size(), standard) == 0) // 既定の名前は長いので縮める
+        label.replace(0, standard.size(), "MadoiTotemPole");
+    label += ": ";
+
+    struct Texts
+    {
+        FilterData* f;
+        std::string preset[kNumPresets], on, off;
+    } t { f, {}, label + obs_module_text("HotkeyChainOn"), label + obs_module_text("HotkeyChainOff") };
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        for (int i = 0; i < kNumPresets; ++i)
+        {
+            t.preset[i] = label + obs_module_text("HotkeyPreset") + " " + std::to_string(i + 1);
+            if (!f->presets[i].name.empty())
+                t.preset[i] += " (" + f->presets[i].name + ")";
+        }
+    }
+    obs_hotkey_update_atomic(
+        [](void* data) {
+            auto* p = static_cast<Texts*>(data);
+            for (int i = 0; i < kNumPresets; ++i)
+                obs_hotkey_set_description(p->f->presetHotkeys[i].id, p->preset[i].c_str());
+            obs_hotkey_pair_set_descriptions(p->f->enabledHotkeys, p->on.c_str(), p->off.c_str());
+        },
+        &t);
+}
+
+// ソース名・フィルタ名・今の番号・オン / オフを書く。parent はフィルタの付いているソース
+void write_state(FilterData* f, obs_source_t* parent, obs_data_t* out)
+{
+    obs_data_set_string(out, "source", obs_source_get_name(parent));
+    obs_data_set_string(out, "filter", obs_source_get_name(f->context));
+    obs_data_set_bool(out, "enabled", vst3host::isChainEnabled(*f->chain));
+    std::lock_guard<std::mutex> lock(f->presetMutex);
+    obs_data_set_int(out, "preset", f->presetIndex + 1);
+    obs_data_set_string(out, "preset_name", f->presets[f->presetIndex].name.c_str());
+}
+
+// ホットキーの登録と、変わったことの反映(video_tick から呼ぶ)
+void update_remote(FilterData* f)
+{
+    if (f->hotkeysReady && !f->stateDirty)
+        return;
+    obs_source_t* parent = obs_source_get_ref(obs_filter_get_parent(f->context));
+    if (!parent)
+        return;
+    if (!f->hotkeysReady)
+        register_hotkeys(f, parent);
+    if (f->stateDirty.exchange(false))
+    {
+        describe_hotkeys(f);
+
+        int preset = 0;
+        std::string name;
+        const bool enabled = vst3host::isChainEnabled(*f->chain);
+        {
+            std::lock_guard<std::mutex> lock(f->presetMutex);
+            preset = f->presetIndex;
+            name = f->presets[preset].name;
+        }
+        const bool changed = preset != f->reportedPreset || name != f->reportedName || enabled != f->reportedEnabled;
+        if (f->reported && changed)
+        {
+            obs_data_t* event = obs_data_create();
+            write_state(f, parent, event);
+            remote::emitEvent("state_changed", event);
+            obs_data_release(event);
+        }
+        f->reported = true;
+        f->reportedPreset = preset;
+        f->reportedName = name;
+        f->reportedEnabled = enabled;
+    }
+    obs_source_release(parent);
+}
+
+// 外部から操作できるフィルタ。持っている間、フィルタもソースも消えない
+struct RemoteTarget
+{
+    FilterData* f;
+    std::shared_ptr<obs_source_t> filter, parent;
+};
+
+std::vector<RemoteTarget> remote_targets()
+{
+    std::vector<RemoteTarget> found;
+    std::lock_guard<std::mutex> lock(g_groupMutex);
+    for (FilterData* m : g_members)
+    {
+        RemoteTarget t { m, { obs_source_get_ref(m->context), obs_source_release },
+                         { m->parentWeak ? obs_weak_source_get_source(m->parentWeak) : nullptr, obs_source_release } };
+        if (t.filter && t.parent)
+            found.push_back(std::move(t));
+    }
+    return found;
+}
+
+void remote_get_chains(obs_data_t*, obs_data_t* response, void*)
+{
+    obs_data_array_t* chains = obs_data_array_create();
+    for (const RemoteTarget& t : remote_targets())
+    {
+        obs_data_t* d = obs_data_create();
+        write_state(t.f, t.parent.get(), d);
+        obs_data_array_t* presets = obs_data_array_create();
+        {
+            std::lock_guard<std::mutex> lock(t.f->presetMutex);
+            for (int i = 0; i < kNumPresets; ++i)
+            {
+                obs_data_t* p = obs_data_create();
+                obs_data_set_int(p, "number", i + 1);
+                obs_data_set_string(p, "name", t.f->presets[i].name.c_str());
+                obs_data_set_bool(p, "used", t.f->presets[i].used);
+                obs_data_array_push_back(presets, p);
+                obs_data_release(p);
+            }
+        }
+        obs_data_set_array(d, "presets", presets);
+        obs_data_array_release(presets);
+        obs_data_array_push_back(chains, d);
+        obs_data_release(d);
+    }
+    obs_data_set_array(response, "chains", chains);
+    obs_data_array_release(chains);
+}
+
+// 要求の "source" と "filter"(どちらも省ける)に合うフィルタを 1 つに決めて action を行い、結果を書く。
+// action は、受け付けられない理由か nullptr を返す
+void remote_run(obs_data_t* request, obs_data_t* response, const std::function<const char*(FilterData*)>& action)
+{
+    const std::string source = get_string(request, "source"), filter = get_string(request, "filter");
+    auto targets = remote_targets();
+    targets.erase(std::remove_if(targets.begin(), targets.end(),
+                                 [&](const RemoteTarget& t) {
+                                     return (!source.empty() && source != obs_source_get_name(t.parent.get()))
+                                            || (!filter.empty() && filter != obs_source_get_name(t.filter.get()));
+                                 }),
+                  targets.end());
+
+    const char* error = targets.empty()       ? "no matching MadoiTotemPole filter"
+                        : targets.size() > 1 ? "more than one filter matches; specify \"source\" and \"filter\""
+                                              : action(targets.front().f);
+    obs_data_set_bool(response, "ok", error == nullptr);
+    if (error)
+        obs_data_set_string(response, "error", error);
+}
+
+void remote_set_preset(obs_data_t* request, obs_data_t* response, void*)
+{
+    const int number = (int)obs_data_get_int(request, "preset");
+    remote_run(request, response, [number](FilterData* f) { return request_preset(f, number - 1); });
+}
+
+void remote_set_enabled(obs_data_t* request, obs_data_t* response, void*)
+{
+    remote_run(request, response, [request](FilterData* f) -> const char* {
+        if (!obs_data_has_user_value(request, "enabled"))
+            return "\"enabled\" (true or false) is required";
+        request_enabled(f, obs_data_get_bool(request, "enabled"));
+        return nullptr;
+    });
+}
+
+void remote_toggle(obs_data_t* request, obs_data_t* response, void*)
+{
+    remote_run(request, response, [response](FilterData* f) -> const char* {
+        const bool enabled = !vst3host::isChainEnabled(*f->chain);
+        request_enabled(f, enabled);
+        obs_data_set_bool(response, "enabled", enabled);
+        return nullptr;
     });
 }
 
@@ -1079,6 +1535,9 @@ void filter_update(void* data, obs_data_t* settings)
         std::lock_guard<std::mutex> lock(f->presetMutex);
         obs_data_set_string(settings, kPresetNameKey, f->presets[f->presetIndex].name.c_str());
     }
+
+    vst3host::setChainEnabled(*f->chain, obs_data_get_bool(settings, kEnabledKey));
+    f->stateDirty = true;
 
     // 出力タイミング
     f->manualDelayMs = std::clamp(obs_data_get_double(settings, kDelayKey), 0.0, kMaxManualDelayMs);
@@ -1168,6 +1627,7 @@ void filter_tick(void* data, float seconds)
     auto* f = static_cast<FilterData*>(data);
     update_output_delay(f);
     update_measure(f, seconds);
+    update_remote(f);
 
     std::string name;
     bool reconnect = false, connected = false;
@@ -1226,6 +1686,7 @@ void* filter_create(obs_data_t* settings, obs_source_t* source)
         f->channels = MAX_AV_PLANES;
 
     f->chain = vst3host::createChain(sampleRate, f->channels);
+    vst3host::setChainTuneControls(*f->chain, make_tune_controls(f));
 
     // 出力ディレイ: 手動の最大 + グループ補正の最大まで。遅延を変えたときは 20ms でクロスフェード
     f->sampleRate = sampleRate;
@@ -1258,6 +1719,15 @@ void* filter_create(obs_data_t* settings, obs_source_t* source)
         obs_source_release(src);
     });
 
+    // チェーンの画面でオン / オフが切り替えられたとき。画面はフィルタより長く残らないが、念のため参照を取る
+    vst3host::setChainEnabledCallback(*f->chain, [weakSource, f](bool enabled) {
+        if (obs_source_t* src = obs_weak_source_get_source(weakSource.get()))
+        {
+            request_enabled(f, enabled);
+            obs_source_release(src);
+        }
+    });
+
     // 保存されていたチェーンを復元(VST3 の読み込みはメッセージスレッドで行う)
     const char* saved = obs_data_get_string(settings, kStateKey);
     std::string state = saved ? saved : "";
@@ -1276,12 +1746,23 @@ void* filter_create(obs_data_t* settings, obs_source_t* source)
 
     load_presets(f, settings);
     filter_update(f, settings);
+
+    // フィルタをコピーしたときは割り当てを引き継がない(1 つのキーで両方が動かないように)
+    f->savedHotkeys = obs_data_get_obj(settings, kHotkeysKey);
+    if (f->savedHotkeys && get_string(f->savedHotkeys, "uuid") != obs_source_get_uuid(source))
+    {
+        obs_data_release(f->savedHotkeys);
+        f->savedHotkeys = nullptr;
+    }
+    signal_handler_connect(obs_source_get_signal_handler(source), "rename", filter_renamed, f);
     return f;
 }
 
 void filter_destroy(void* data)
 {
     auto* f = static_cast<FilterData*>(data);
+    signal_handler_disconnect(obs_source_get_signal_handler(f->context), "rename", filter_renamed, f);
+    unregister_hotkeys(f);
     side_disconnect(f);
     measure_detach(f);
     if (f->measureWorker.joinable())
@@ -1290,6 +1771,8 @@ void filter_destroy(void* data)
         std::lock_guard<std::mutex> lock(g_groupMutex);
         g_members.erase(std::remove(g_members.begin(), g_members.end(), f), g_members.end());
     }
+    obs_weak_source_release(f->parentWeak);
+    obs_data_release(f->savedHotkeys);
     vst3host::releaseChain(std::move(f->chain)); // 実際の破棄はメッセージスレッドで
     delete f;
 }
@@ -1342,6 +1825,7 @@ void filter_save(void* data, obs_data_t* settings)
     if (!f->chain)
         return;
     store_presets(f, settings);
+    save_hotkeys(f, settings);
     if (!f->chainReady->load())
         return; // 復元がまだなので、settings にある内容をそのまま残す
 
@@ -1355,6 +1839,7 @@ void filter_defaults(obs_data_t* settings)
 {
     obs_data_set_default_string(settings, kStateKey, "");
     obs_data_set_default_string(settings, kPresetNameKey, "");
+    obs_data_set_default_bool(settings, kEnabledKey, true);
     obs_data_set_default_int(settings, kPresetIndexKey, 0);
     obs_data_set_default_string(settings, kSideKey, kSideNone);
     obs_data_set_default_double(settings, kDelayKey, 0.0);
@@ -1363,31 +1848,27 @@ void filter_defaults(obs_data_t* settings)
     obs_data_set_default_bool(settings, kMeasureAutoKey, false);
 }
 
-// サイドチェーンの選択肢: 音声を持つソース(自分の親は除く)
-struct SideEnum
+// ソースの選択肢: 「なし」と、音声を持つソース(自分の親は除く)
+void add_source_choices(obs_property_t* list, FilterData* f)
 {
-    obs_property_t* list;
-    obs_source_t* parent;
-};
-
-bool add_side_source(void* param, obs_source_t* source)
-{
-    auto* e = static_cast<SideEnum*>(param);
-    if (source == e->parent)
-        return true;
-    if ((obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) == 0)
-        return true;
-    const char* name = obs_source_get_name(source);
-    if (name && *name)
-        obs_property_list_add_string(e->list, name, name);
-    return true;
+    obs_property_list_add_string(list, obs_module_text("SidechainNone"), kSideNone);
+    for (const auto& name : list_audio_sources(f ? obs_filter_get_parent(f->context) : nullptr))
+        obs_property_list_add_string(list, name.c_str(), name.c_str());
 }
 
 bool open_chain_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     auto* f = static_cast<FilterData*>(data);
     if (f && f->chain)
-        vst3host::showChainWindow(*f->chain, makeWindowTitle(f));
+        vst3host::showChainWindow(*f->chain, makeWindowTitle(f, "VST3 Chain"));
+    return false;
+}
+
+bool open_tune_clicked(obs_properties_t*, obs_property_t*, void* data)
+{
+    auto* f = static_cast<FilterData*>(data);
+    if (f && f->chain)
+        vst3host::showTuneWindow(*f->chain, makeWindowTitle(f, obs_module_text("TuneWindow")));
     return false;
 }
 
@@ -1432,21 +1913,21 @@ bool preset_save_clicked(obs_properties_t*, obs_property_t*, void* data)
 bool preset_export_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     if (auto* f = static_cast<FilterData*>(data))
-        run_with_dialog(f, export_presets);
+        run_later(f, export_presets);
     return false;
 }
 
 bool preset_import_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     if (auto* f = static_cast<FilterData*>(data))
-        run_with_dialog(f, import_presets);
+        run_later(f, import_presets);
     return false;
 }
 
 bool diagnostics_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     if (auto* f = static_cast<FilterData*>(data))
-        run_with_dialog(f, export_diagnostics);
+        run_later(f, export_diagnostics);
     return false;
 }
 
@@ -1455,12 +1936,7 @@ bool apply_clicked(obs_properties_t*, obs_property_t*, void* data)
     auto* f = static_cast<FilterData*>(data);
     if (!f)
         return false;
-    if (!apply_last_result(f))
-    {
-        std::lock_guard<std::mutex> lock(f->measureMutex);
-        if (f->measureState == FilterData::Measure::Done && f->lastResult.ok)
-            f->measureMessage = obs_module_text("SyncApplyNeedRef");
-    }
+    apply_or_explain(f);
     reload_properties_after_click(f);
     return false;
 }
@@ -1519,8 +1995,12 @@ obs_properties_t* filter_properties(void* data)
                                    obs_module_text("PresetExportTip"), obs_module_text("PresetImportTip") });
     }
 
+    obs_property_t* on = obs_properties_add_bool(props, kEnabledKey, obs_module_text("ChainEnabled"));
+    obs_property_set_long_description(on, obs_module_text("ChainEnabledTip"));
+
     obs_properties_add_button2(props, "open_chain", obs_module_text("OpenChainWindow"),
                                open_chain_clicked, f);
+    obs_properties_add_button2(props, "open_tune", obs_module_text("OpenTuneWindow"), open_tune_clicked, f);
     obs_properties_add_button2(props, "scan", obs_module_text("ScanPlugins"), scan_clicked, f);
 
     if (f)
@@ -1533,9 +2013,7 @@ obs_properties_t* filter_properties(void* data)
 
     obs_property_t* side = obs_properties_add_list(props, kSideKey, obs_module_text("SidechainSource"),
                                                    OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(side, obs_module_text("SidechainNone"), kSideNone);
-    SideEnum e { side, f ? obs_filter_get_parent(f->context) : nullptr };
-    obs_enum_sources(add_side_source, &e);
+    add_source_choices(side, f);
     obs_property_set_long_description(side, obs_module_text("SidechainHint"));
 
     std::string text = obs_module_text("CurrentChain");
@@ -1556,9 +2034,7 @@ obs_properties_t* filter_properties(void* data)
 
     obs_property_t* ref = obs_properties_add_list(sync, kMeasureRefKey, obs_module_text("SyncMeasureRef"),
                                                   OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(ref, obs_module_text("SidechainNone"), kSideNone);
-    SideEnum re { ref, f ? obs_filter_get_parent(f->context) : nullptr };
-    obs_enum_sources(add_side_source, &re);
+    add_source_choices(ref, f);
     obs_property_set_long_description(ref, obs_module_text("SyncMeasureRefHint"));
 
     obs_property_t* au = obs_properties_add_bool(sync, kMeasureAutoKey, obs_module_text("SyncMeasureAuto"));
@@ -1605,4 +2081,15 @@ void register_vst3_chain_filter()
     info.video_tick = filter_tick;
 
     obs_register_source(&info);
+}
+
+// obs_module_post_load から呼ぶ
+void register_remote_requests()
+{
+    if (!remote::connect("MadoiTotemPole"))
+        return;
+    remote::addRequest("get_chains", remote_get_chains);
+    remote::addRequest("set_preset", remote_set_preset);
+    remote::addRequest("set_chain_enabled", remote_set_enabled);
+    remote::addRequest("toggle_chain", remote_toggle);
 }

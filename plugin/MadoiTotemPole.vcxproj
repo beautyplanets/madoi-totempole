@@ -88,10 +88,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
       <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="..\src\obs\RemoteControl.cpp" />
     <ClCompile Include="..\src\host\HostCore.cpp" />
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
     <ClCompile Include="..\src\host\ChainWindow.cpp" />
+    <ClCompile Include="..\src\host\TuneWindow.cpp" />
     <ClCompile Include="..\src\host\WinModule.cpp" />
     <!-- 診断情報に書く版の番号を渡す -->
     <ClCompile Include="..\src\host\Diagnostics.cpp">
@@ -108,6 +110,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\PluginCatalog.h" />
     <ClInclude Include="..\src\host\ChainHost.h" />
     <ClInclude Include="..\src\host\ChainWindow.h" />
+    <ClInclude Include="..\src\host\TuneWindow.h" />
+    <ClInclude Include="..\src\host\LevelMeter.h" />
     <ClInclude Include="..\src\host\ScanGuard.h" />
     <ClInclude Include="..\src\host\RenamedPlugins.h" />
     <ClInclude Include="..\src\host\ScanCache.h" />
@@ -118,6 +122,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
+    <ClInclude Include="..\src\obs\RemoteControl.h" />
+    <ClInclude Include="..\src\host\ChainSwitch.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />

@@ -261,6 +261,21 @@ void setChainSidechain(ChainHost& chain, bool enabled)
     chain.setSidechainEnabled(enabled);
 }
 
+void setChainEnabled(ChainHost& chain, bool enabled)
+{
+    chain.setEnabled(enabled);
+}
+
+bool isChainEnabled(ChainHost& chain)
+{
+    return chain.isEnabled();
+}
+
+void setChainEnabledCallback(ChainHost& chain, std::function<void(bool)> cb)
+{
+    chain.setEnabledCallback(std::move(cb));
+}
+
 int chainLatencySamples(ChainHost& chain)
 {
     return chain.getReportedLatencySamples();
@@ -289,6 +304,16 @@ void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain
 void showChainWindow(ChainHost& chain, const std::string& titleUtf8)
 {
     chain.showWindow(juce::String::fromUTF8(titleUtf8.c_str()));
+}
+
+void setChainTuneControls(ChainHost& chain, TuneControls controls)
+{
+    chain.setTuneControls(std::move(controls));
+}
+
+void showTuneWindow(ChainHost& chain, const std::string& titleUtf8)
+{
+    chain.showTuneWindow(juce::String::fromUTF8(titleUtf8.c_str()));
 }
 
 std::string describeChain(ChainHost& chain)
