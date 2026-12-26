@@ -11,8 +11,10 @@
 //     ロックが取れなかったブロックは素通し(無加工)になる。
 #pragma once
 
+#include "HostApi.h"
 #include "ChainSwitch.h"
 #include "JuceIncludes.h"
+#include "LevelMeter.h"
 
 #include <atomic>
 #include <functional>
@@ -23,6 +25,7 @@ namespace vst3host {
 
 class ChainWindow;
 class PluginEditorWindow;
+class TuneWindow;
 
 class ChainHost
 {
@@ -42,6 +45,11 @@ public:
         bool editorOpen = false;
         int latencySamples = 0;
         int sidechainChannels = 0; // サイドチェーン入力を使っていればそのチャンネル数
+    };
+
+    struct Levels
+    {
+        LevelMeter::Reading in, out;
     };
 
     ChainHost(double sampleRate, int numObsChannels);
@@ -85,6 +93,21 @@ public:
     static juce::String withoutPaths(const juce::String& xmlText);
     void restoreState(const juce::String& xmlText, bool useSidechain);
 
+    // ---- 調整ウィンドウ ----
+    Levels getSlotLevels(int index) const;
+    Levels getChainLevels() const; // チェーン全体の入口と出口(出力タイミングのディレイの手前)
+    // 処理時間の割合(1.0 = 音の長さと同じ)。バイパス中や音が止まっているときは 0
+    float getSlotLoad(int index) const;
+    // 加工後 - 加工前の音量(dB)。まだ測れていなければ false
+    bool getLoudnessDifference(float& db) const noexcept { return loudness.read(db); }
+    // チェーンがオフのとき、元の音を加工後の音量にそろえる。調整ウィンドウを出している間だけ効く。保存はしない
+    void setLoudnessMatch(bool on);
+    bool isLoudnessMatchOn() const noexcept { return matchWanted; }
+    void setTuneWindowShowing(bool showing);
+    void setTuneControls(TuneControls controls) { tuneControls = std::move(controls); }
+    const TuneControls& getTuneControls() const noexcept { return tuneControls; }
+    void showTuneWindow(const juce::String& title);
+
     void showWindow(const juce::String& title);
     juce::String describe() const;
 
@@ -98,6 +121,8 @@ public:
 
 private:
     struct Slot;
+    struct MeterScope;
+    struct LoadScope;
 
     // プラグインを順にかける。numFrames は maxBlockSize 以下。processLock を取った状態で呼ぶ
     void processSlots(float* const* planes, int numChannels, int numFrames,
@@ -133,7 +158,15 @@ private:
     std::atomic<bool> detached { false };
     std::atomic<int> reportedLatency { 0 };   // process() が毎ブロック更新する
 
+    struct MeterPoint { LevelMeter in, out; };
+    MeterPoint chainMeters;
+    LoudnessMatch loudness;
+    bool matchWanted = false, tuneShowing = false; // メッセージスレッドのみ
+    std::atomic<bool> matchActive { false };       // matchWanted かつ tuneShowing
+    TuneControls tuneControls;                     // 作った直後に決まり、以後は変わらない
+
     std::unique_ptr<ChainWindow> window;
+    std::unique_ptr<TuneWindow> tuneWindow;
 
     JUCE_DECLARE_NON_COPYABLE(ChainHost)
 };

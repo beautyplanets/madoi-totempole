@@ -43,12 +43,18 @@ public:
             std::copy(in[c], in[c] + numFrames, ptrs[(size_t)c]);
     }
 
-    // out(チェーンを通った音)を、オン / オフに合わせて元の音と混ぜる。latency はチェーンのレイテンシ
-    void mix(float* const* out, int numFrames, int latency) noexcept
+    // 覚えた音を、チェーンを通った音とタイミングがそろうように遅らせて返す(書き換えてよい。mix がそのまま使う)。
+    // オンの間も毎回呼ぶ(オフにした瞬間から、続きの音を出せるように)。latency はチェーンのレイテンシ
+    float* const* align(int numFrames, int latency) noexcept
     {
-        // オンの間も書き続ける(オフにした瞬間から、続きの音を出せるように)
         delay.process(ptrs.data(), channels, numFrames, latency);
+        return ptrs.data();
+    }
+    int getNumChannels() const noexcept { return channels; }
 
+    // out(チェーンを通った音)を、オン / オフに合わせて元の音と混ぜる。align の後に呼ぶ
+    void mix(float* const* out, int numFrames) noexcept
+    {
         const float target = isOn() ? 1.0f : 0.0f;
         if (!started) // 最初のブロックは、つながずに始める
             wet = target;

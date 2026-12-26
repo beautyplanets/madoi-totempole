@@ -330,6 +330,16 @@ void showChainWindow(ChainHost& chain, const std::string& titleUtf8)
     chain.showWindow(juce::String::fromUTF8(titleUtf8.c_str()));
 }
 
+void setChainTuneControls(ChainHost& chain, TuneControls controls)
+{
+    chain.setTuneControls(std::move(controls));
+}
+
+void showTuneWindow(ChainHost& chain, const std::string& titleUtf8)
+{
+    chain.showTuneWindow(juce::String::fromUTF8(titleUtf8.c_str()));
+}
+
 std::string describeChain(ChainHost& chain)
 {
     return chain.describe().toStdString();
