@@ -38,16 +38,15 @@ if (-not $iscc) {
 }
 if (-not $iscc) { throw 'Inno Setup が見つかりません。コマンドプロンプトで winget install JRSoftware.InnoSetup を実行してください。' }
 
-# 版の番号は DLL にも入る(新しい版が出ているかの比較に使う)
-if ($Version) { $MSBuildArgs += "/p:AppVersion=$Version" }
-
 #--- ビルド。前回の出力が混ざらないように、先に確かめる対象を消しておく
 $expected = @(@('MadoiTotemPole.dll', 'MadoiTotemPoleScanner.exe') | ForEach-Object { Join-Path $outDir $_ })
 # (リンク結果も消す。残っていると再リンクされず、dist へのコピーが行われないことがある)
 $linked = 'MadoiTotemPole.dll', 'MadoiTotemPoleScanner.exe' | ForEach-Object { Join-Path $root "build\bin\x64\Release\$_" }
 @($expected) + @($linked) | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
 
-& $msbuild (Join-Path $root 'MadoiTotemPole.sln') /m /nologo /v:minimal '/p:Configuration=Release' '/p:Platform=x64' '/p:DEPLOY_TO_OBS=false' @MSBuildArgs
+$versionArgs = @()
+if ($Version) { $versionArgs += "/p:MadoiAppVersion=$Version" }
+& $msbuild (Join-Path $root 'MadoiTotemPole.sln') /m /nologo /v:minimal '/p:Configuration=Release' '/p:Platform=x64' '/p:DEPLOY_TO_OBS=false' @versionArgs @MSBuildArgs
 if ($LASTEXITCODE -ne 0) { throw "ビルドに失敗しました ($LASTEXITCODE)" }
 
 $missing = @($expected | Where-Object { -not (Test-Path -LiteralPath $_) })
