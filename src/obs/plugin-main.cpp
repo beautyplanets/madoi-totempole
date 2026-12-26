@@ -6,6 +6,7 @@
 #include <util/bmem.h>
 
 #include "../host/HostApi.h"
+#include "UpdateCheck.h"
 
 #include <string>
 
@@ -39,12 +40,14 @@ bool obs_module_load(void)
     }
 
     register_vst3_chain_filter();
+    updatecheck::start(configDir); // 別のスレッドで調べるので、ここでは待たない
     blog(LOG_INFO, "[MadoiTotemPole] loaded (config: %s)", configDir.c_str());
     return true;
 }
 
 void obs_module_unload(void)
 {
+    updatecheck::stop();
     vst3host::shutdown();
     blog(LOG_INFO, "[MadoiTotemPole] unloaded");
 }

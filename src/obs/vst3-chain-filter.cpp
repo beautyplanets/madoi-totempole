@@ -8,6 +8,7 @@
 #include "../host/HostApi.h"
 #include "OutputSync.h"
 #include "PropertiesLayout.h"
+#include "UpdateCheck.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1309,6 +1310,19 @@ bool refresh_clicked(obs_properties_t*, obs_property_t*, void* data)
     return false;
 }
 
+bool update_open_clicked(obs_properties_t*, obs_property_t*, void*)
+{
+    updatecheck::openDownloadPage();
+    return false;
+}
+
+bool update_toggle_clicked(obs_properties_t*, obs_property_t*, void* data)
+{
+    updatecheck::setEnabled(!updatecheck::enabled());
+    reload_properties_after_click(static_cast<FilterData*>(data));
+    return false;
+}
+
 // 設定を切り替えるボタン。OBS の仕組みでは縦にしか並ばないので、画面ができた後に PropertiesLayout が横に並べ直す
 void add_preset_buttons(obs_properties_t* props, FilterData* f)
 {
@@ -1341,6 +1355,15 @@ obs_properties_t* filter_properties(void* data)
 {
     auto* f = static_cast<FilterData*>(data);
     obs_properties_t* props = obs_properties_create();
+
+    const std::string newer = updatecheck::newerVersion();
+    if (!newer.empty()) // 新しい版があるときだけ、一番上に出す
+    {
+        char label[256];
+        std::snprintf(label, sizeof(label), obs_module_text("UpdateAvailable"), newer.c_str());
+        obs_property_t* b = obs_properties_add_button2(props, "update_open", label, update_open_clicked, f);
+        obs_property_set_long_description(b, obs_module_text("UpdateAvailableTip"));
+    }
 
     if (f)
     {
@@ -1411,6 +1434,13 @@ obs_properties_t* filter_properties(void* data)
         obs_property_set_long_description(im, obs_module_text("PresetImportTip"));
     }
     obs_properties_add_button2(props, "refresh", obs_module_text("Refresh"), refresh_clicked, f);
+    if (f)
+    {
+        obs_property_t* b = obs_properties_add_button2(
+            props, "update_toggle", obs_module_text(updatecheck::enabled() ? "UpdateTurnOff" : "UpdateTurnOn"),
+            update_toggle_clicked, f);
+        obs_property_set_long_description(b, obs_module_text("UpdateToggleTip"));
+    }
     return props;
 }
 

@@ -38,6 +38,9 @@ if (-not $iscc) {
 }
 if (-not $iscc) { throw 'Inno Setup が見つかりません。コマンドプロンプトで winget install JRSoftware.InnoSetup を実行してください。' }
 
+# 版の番号は DLL にも入る(新しい版が出ているかの比較に使う)
+if ($Version) { $MSBuildArgs += "/p:AppVersion=$Version" }
+
 #--- ビルド。前回の出力が混ざらないように、先に確かめる対象を消しておく
 $expected = @(@('MadoiTotemPole.dll', 'MadoiTotemPoleScanner.exe') | ForEach-Object { Join-Path $outDir $_ })
 # (リンク結果も消す。残っていると再リンクされず、dist へのコピーが行われないことがある)

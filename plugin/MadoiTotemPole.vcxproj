@@ -39,6 +39,8 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <TargetName>MadoiTotemPole</TargetName>
+    <!-- 版の番号は installer\MadoiTotemPole.iss の AppVersion だけに書く。make-installer.ps1 の -Version を使うときは、そこから渡される -->
+    <AppVersion Condition="'$(AppVersion)'==''">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RepoRoot)installer\MadoiTotemPole.iss')), 'define AppVersion .([0-9.]+)').Groups[1].Value)</AppVersion>
     <ObsLibDir>$(RepoRoot)build\obs-lib\</ObsLibDir>
     <!-- F5 で OBS を起動してデバッグ(ビルド後に DEPLOY_DIR へコピーされたものが読み込まれる) -->
     <LocalDebuggerCommand>$(OBS_DIR)\bin\64bit\obs64.exe</LocalDebuggerCommand>
@@ -85,6 +87,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
       <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="..\src\obs\UpdateCheck.cpp">
+      <PreprocessorDefinitions>MADOITOTEMPOLE_VERSION=$(AppVersion);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp" />
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
@@ -110,6 +115,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
+    <ClInclude Include="..\src\obs\UpdateCheck.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />

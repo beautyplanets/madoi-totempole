@@ -80,6 +80,9 @@ MadoiTotemPole\
 Release のビルドからまとめて行い、`build\installer\` に exe ができる。
 GitHub では、`v0.1.0` のようなタグを push すると、同じものを自動で作って下書きのリリースに載せる(`.github\workflows\build.yml`)。
 
+版の番号は `installer\MadoiTotemPole.iss` の `AppVersion` に書く(`-Version` を付けたときはそちらが優先)。同じ番号が DLL にも入り、新しい版が出ているかの比較に使われる。
+改造版を配るときは、`src\obs\UpdateCheck.cpp` の先頭にある問い合わせ先とダウンロードページを、自分のリポジトリに変える。
+
 ### デバッグ
 
 `MadoiTotemPole` をスタートアッププロジェクトにして F5 を押すと、`obs64.exe` が起動してアタッチされた状態になる。
@@ -91,6 +94,7 @@ Debug ビルドでは JUCE の `jassert` で止まることがある(多くは�
 src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、フィルタのコールバック)
             OutputSync.h は libobs にも JUCE にも依存しない(出力ディレイとズレの解析)
             PropertiesLayout.cpp は Qt のヘッダだけを使う(プロパティ画面の番号のボタンを横に並べ直す)
+            UpdateCheck.cpp は GitHub のリリースに新しい版が無いかを調べる(WinHTTP。専用のスレッド)
 src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard)
 src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
             両者の境界は HostApi.h(どちらのヘッダにも依存しない)
