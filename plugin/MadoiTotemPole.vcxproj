@@ -85,6 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
       <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="..\src\obs\RemoteControl.cpp" />
     <ClCompile Include="..\src\host\HostCore.cpp" />
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
@@ -110,6 +111,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
+    <ClInclude Include="..\src\obs\RemoteControl.h" />
+    <ClInclude Include="..\src\host\ChainSwitch.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />

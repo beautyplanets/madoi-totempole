@@ -17,7 +17,9 @@ MODULE_EXPORT const char* obs_module_description(void)
     return "MadoiTotemPole - VST3 plug-in host for OBS Studio";
 }
 
-void register_vst3_chain_filter(); // vst3-chain-filter.cpp
+// vst3-chain-filter.cpp
+void register_vst3_chain_filter();
+void register_remote_requests();
 
 bool obs_module_load(void)
 {
@@ -41,6 +43,12 @@ bool obs_module_load(void)
     register_vst3_chain_filter();
     blog(LOG_INFO, "[MadoiTotemPole] loaded (config: %s)", configDir.c_str());
     return true;
+}
+
+// obs-websocket を含む全部のモジュールが読み込まれた後に呼ばれる
+void obs_module_post_load(void)
+{
+    register_remote_requests();
 }
 
 void obs_module_unload(void)
