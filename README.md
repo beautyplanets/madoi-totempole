@@ -157,7 +157,7 @@ flowchart LR
 
 > v0.1.2 には入っていません。次の版から使えます。
 
-新しい版が出ていると、フィルタのプロパティの一番上に「新しい版 0.0.0 が出ています」のボタン(数字は新しい版の番号)が出る。押すと、ブラウザで [Releases](https://github.com/beautyplanets/madoi-totempole/releases) のページが開く。
+新しい版が出ていると、フィルタのプロパティの一番上に「新しい版 0.0.0 が出ています(見る)」のボタン(数字は新しい版の番号)が出る。押すと、ブラウザで [Releases](https://github.com/beautyplanets/madoi-totempole/releases) のページが開く。
 
 - 知らせるだけで、ダウンロードや更新は自動では行わない。今の版のまま使い続けてもよい
 - OBS を起動したときに 1 日 1 回まで、GitHub(`api.github.com`)に最新の版の番号を問い合わせる。設定、使っている版の番号、PC の情報は送らない(普通のウェブ閲覧と同じく、接続元の IP アドレスは GitHub に伝わる)
