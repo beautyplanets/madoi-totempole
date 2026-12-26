@@ -18,11 +18,36 @@ const Renamed kRenamed[] = {
     { "MadoiDeRoom", "MadoiDeRev" },
 };
 
+// 書き出したファイルではファイル名だけになっているので、絶対パスでなければ「無い」とみなす
+bool existsAt(const juce::String& path)
+{
+    return juce::File::isAbsolutePath(path) && juce::File(path).exists();
+}
+
 } // namespace
+
+bool followMovedPlugin(juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known)
+{
+    if (desc.pluginFormatName != "VST3" || desc.uniqueId == 0 || existsAt(desc.fileOrIdentifier))
+        return false;
+
+    const juce::PluginDescription* found = nullptr;
+    for (auto& k : known)
+    {
+        if (k.pluginFormatName != desc.pluginFormatName || k.uniqueId != desc.uniqueId || !existsAt(k.fileOrIdentifier))
+            continue;
+        if (found == nullptr || (k.name == desc.name && found->name != desc.name)) // 名前も同じものを優先
+            found = &k;
+    }
+    if (found == nullptr)
+        return false;
+    desc = *found;
+    return true;
+}
 
 bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known)
 {
-    if (desc.pluginFormatName != "VST3" || juce::File(desc.fileOrIdentifier).exists())
+    if (desc.pluginFormatName != "VST3" || existsAt(desc.fileOrIdentifier))
         return false;
 
     for (auto& r : kRenamed)
@@ -33,7 +58,7 @@ bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::
             continue;
 
         const auto sibling = desc.fileOrIdentifier.replace(oldFile, newFile, true);
-        if (juce::File(sibling).exists())
+        if (existsAt(sibling))
         {
             desc.fileOrIdentifier = sibling;
             desc.name = desc.descriptiveName = r.newName;
@@ -42,7 +67,7 @@ bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::
         for (auto& k : known)
         {
             if (k.pluginFormatName == desc.pluginFormatName && k.uniqueId == desc.uniqueId && k.name == r.newName
-                && juce::File(k.fileOrIdentifier).exists())
+                && existsAt(k.fileOrIdentifier))
             {
                 desc = k;
                 return true;

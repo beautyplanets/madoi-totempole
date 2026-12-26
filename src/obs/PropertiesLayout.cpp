@@ -5,16 +5,24 @@
 #include "PropertiesLayout.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QStyleOptionButton>
+#include <QThread>
 
 #include <utility>
+#include <vector>
 
 namespace proplayout {
 
@@ -80,7 +88,8 @@ QHBoxLayout* makeRow(QWidget* row)
     return box;
 }
 
-void arrange(QFormLayout* form, const Texts& texts)
+// 自分の画面なら並べ直して true を返す
+bool arrange(QFormLayout* form, const Texts& texts)
 {
     const QString switchTip = QString::fromStdString(texts.switchTip);
     const QString saveTip = QString::fromStdString(texts.saveTip);
@@ -129,8 +138,9 @@ void arrange(QFormLayout* form, const Texts& texts)
         box->addWidget(b, name.isEmpty() ? 1 : 3); // 名前のある番号は広くする
         new FitText(b, number, name);
     }
-    if (buttons)
-        form->insertRow(insertAt, new QLabel(QString::fromStdString(texts.switchLabel)), buttons);
+    if (!buttons)
+        return false; // ほかのフィルタの画面か、並べ直した後
+    form->insertRow(insertAt, new QLabel(QString::fromStdString(texts.switchLabel)), buttons);
 
     // 名前の入力欄(すぐ上の行)と、保存ボタン
     for (int row = 1; row < form->rowCount(); ++row)
@@ -150,6 +160,43 @@ void arrange(QFormLayout* form, const Texts& texts)
         form->insertRow(row - 1, label, pair);
         break;
     }
+
+    // 書き出しと読み込み
+    const QString exportTip = QString::fromStdString(texts.exportTip);
+    const QString importTip = QString::fromStdString(texts.importTip);
+    for (int row = 1; row < form->rowCount(); ++row)
+    {
+        auto* first = qobject_cast<QPushButton*>(fieldAt(form, row - 1));
+        auto* second = qobject_cast<QPushButton*>(fieldAt(form, row));
+        if (!first || !second || first->toolTip() != exportTip || second->toolTip() != importTip)
+            continue;
+        detachRow(form, row);
+        detachRow(form, row - 1);
+        auto* pair = new QWidget(form->parentWidget());
+        auto* pairBox = makeRow(pair);
+        pairBox->addWidget(first);
+        pairBox->addWidget(second);
+        pairBox->addStretch(1);
+        form->insertRow(row - 1, static_cast<QWidget*>(nullptr), pair);
+        break;
+    }
+    return true;
+}
+
+QList<QWidget*> propertyContainers()
+{
+    QList<QWidget*> found;
+    const auto windows = QApplication::topLevelWidgets();
+    for (QWidget* window : windows) // OBS がプロパティ画面の中身に付けている名前
+        found += window->findChildren<QWidget*>(QStringLiteral("PropertiesContainer"));
+    return found;
+}
+
+QScrollArea* scrollAreaOf(QWidget* container)
+{
+    QWidget* viewport = container->parentWidget();
+    auto* area = viewport ? qobject_cast<QScrollArea*>(viewport->parentWidget()) : nullptr;
+    return area && area->widget() == container ? area : nullptr;
 }
 
 } // namespace
@@ -162,17 +209,64 @@ void runLater(std::function<void()> fn)
 
 void arrangeLater(Texts texts)
 {
-    runLater([texts = std::move(texts)] {
-        const auto windows = QApplication::topLevelWidgets();
-        for (QWidget* window : windows)
+    // 画面を作り直すとき、OBS は並べ直す前の(縦に長い)高さでスクロール位置を決めるので、ずれてしまう。
+    // 作り直す前の位置を覚えておき、並べ直した後に戻す
+    std::vector<std::pair<QPointer<QScrollArea>, int>> scrolls;
+    if (qApp && QThread::currentThread() == qApp->thread())
+        for (QWidget* c : propertyContainers())
+            if (QScrollArea* area = scrollAreaOf(c))
+                scrolls.emplace_back(area, area->verticalScrollBar()->value());
+
+    runLater([texts = std::move(texts), scrolls = std::move(scrolls)] {
+        for (QWidget* c : propertyContainers())
         {
-            // OBS がプロパティ画面の中身に付けている名前
-            const auto containers = window->findChildren<QWidget*>(QStringLiteral("PropertiesContainer"));
-            for (QWidget* c : containers)
-                if (auto* form = qobject_cast<QFormLayout*>(c->layout()))
-                    arrange(form, texts);
+            auto* form = qobject_cast<QFormLayout*>(c->layout());
+            if (!form || !arrange(form, texts))
+                continue;
+            QScrollArea* area = scrollAreaOf(c);
+            for (auto& [before, value] : scrolls)
+            {
+                if (!area || before != area)
+                    continue;
+                // 足した行は後から表示されるので、先に表示して高さを決める
+                const auto rows = c->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+                for (QWidget* w : rows)
+                    w->show();
+                form->activate();
+                QEvent layoutChanged(QEvent::LayoutRequest); // スクロールの範囲を今すぐ計算し直してもらう
+                QCoreApplication::sendEvent(c, &layoutChanged);
+                area->verticalScrollBar()->setValue(value);
+                break;
+            }
         }
     });
+}
+
+std::string askSavePath(const std::string& title, const std::string& fileName)
+{
+    return QFileDialog::getSaveFileName(QApplication::activeWindow(), QString::fromStdString(title),
+                                        QDir::home().filePath(QString::fromStdString(fileName)),
+                                        QStringLiteral("JSON (*.json)"))
+        .toStdString();
+}
+
+std::string askOpenPath(const std::string& title)
+{
+    return QFileDialog::getOpenFileName(QApplication::activeWindow(), QString::fromStdString(title), QDir::homePath(),
+                                        QStringLiteral("JSON (*.json)"))
+        .toStdString();
+}
+
+bool askYesNo(const std::string& title, const std::string& text)
+{
+    return QMessageBox::question(QApplication::activeWindow(), QString::fromStdString(title),
+                                 QString::fromStdString(text), QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+           == QMessageBox::Yes;
+}
+
+void showWarning(const std::string& title, const std::string& text)
+{
+    QMessageBox::warning(QApplication::activeWindow(), QString::fromStdString(title), QString::fromStdString(text));
 }
 
 } // namespace proplayout

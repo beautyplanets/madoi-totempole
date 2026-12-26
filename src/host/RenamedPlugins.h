@@ -11,4 +11,8 @@ namespace vst3host {
 // クラス ID は変わっていないので、保存した状態はそのまま使える
 bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known);
 
+// ファイルが見つからないとき、スキャン済みの一覧から同じプラグイン(固有 ID が同じもの)を探して付け替える。
+// 置き場所の違う PC の設定や、書き出したファイル(パスはファイル名だけ)を読み込めるようにするため
+bool followMovedPlugin(juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known);
+
 } // namespace vst3host

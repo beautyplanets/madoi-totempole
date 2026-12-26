@@ -1,7 +1,7 @@
 ﻿// Copyright (c) 2026 Madoi Mihoshi
 // GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
 // PropertiesLayout.h
-// OBS のプロパティ画面の並べ直し。libobs の仕組みではボタンが 1 行に 1 つずつ縦に並ぶので、
+// OBS のプロパティ画面の並べ直しと、ファイル選択などの画面。libobs の仕組みではボタンが 1 行に 1 つずつ縦に並ぶので、
 // できあがった画面(Qt)の中から自分のボタンを探して、横に並べる。
 // 見つからないとき(OBS の画面の作りが変わったときなど)は何もしない。縦に並んだまま使える。
 // このヘッダは Qt にも libobs にも依存しない。
@@ -21,6 +21,8 @@ struct Texts // すべて UTF-8
     std::string switchTip;   // 切り替えボタンのツールチップの先頭(目印に使う)
     std::string emptyLabel;  // 未使用の番号のボタンに付いている文字
     std::string saveTip;     // 名前を保存するボタンのツールチップ(目印に使う)
+    std::string exportTip;   // 書き出し・読み込みのボタンのツールチップ(目印に使う)
+    std::string importTip;
 };
 
 // プロパティ画面ができた後(今の処理から抜けた後)に並べ直す。任意のスレッドから呼べる
@@ -28,5 +30,11 @@ void arrangeLater(Texts texts);
 
 // 今の処理から抜けた後に、UI スレッドで実行する。任意のスレッドから呼べる
 void runLater(std::function<void()> fn);
+
+// ---- 画面を出すもの。UI スレッドで呼ぶ。文字列はすべて UTF-8 ----
+std::string askSavePath(const std::string& title, const std::string& fileName); // やめたら空
+std::string askOpenPath(const std::string& title);                              // やめたら空
+bool askYesNo(const std::string& title, const std::string& text);
+void showWarning(const std::string& title, const std::string& text);
 
 } // namespace proplayout

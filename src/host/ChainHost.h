@@ -71,6 +71,8 @@ public:
 
     juce::String saveState();
     juce::String getCachedState() const;
+    // saveState の文字列から、プラグインの置き場所を消してファイル名だけにする(書き出し用)
+    static juce::String withoutPaths(const juce::String& xmlText);
     void restoreState(const juce::String& xmlText, bool useSidechain);
 
     void showWindow(const juce::String& title);

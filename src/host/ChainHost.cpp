@@ -200,7 +200,8 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
         return slot;
     }
 
-    if (followRenamedPlugin(slot->desc, PluginCatalog::get().getKnownList().getTypes()))
+    const auto known = PluginCatalog::get().getKnownList().getTypes();
+    if (followRenamedPlugin(slot->desc, known) || followMovedPlugin(slot->desc, known))
         hostLog(desc.name + " -> " + slot->desc.name + "  (" + slot->desc.fileOrIdentifier + ")");
 
     auto instance = PluginCatalog::get().getFormatManager()
@@ -459,6 +460,21 @@ juce::String ChainHost::saveState()
         cachedState = text;
     }
     return text;
+}
+
+juce::String ChainHost::withoutPaths(const juce::String& xmlText)
+{
+    auto root = juce::parseXML(xmlText);
+    if (root == nullptr)
+        return {};
+    for (auto* slot : root->getChildWithTagNameIterator("SLOT"))
+        if (auto* pd = slot->getChildByName("PLUGIN"))
+        {
+            // 別の OS で書いたパスでも切れるように、区切りは両方見る
+            const auto file = pd->getStringAttribute("file");
+            pd->setAttribute("file", file.substring(file.lastIndexOfAnyOf("/\\") + 1));
+        }
+    return root->toString(juce::XmlElement::TextFormat().singleLine().withoutHeader());
 }
 
 juce::String ChainHost::getCachedState() const

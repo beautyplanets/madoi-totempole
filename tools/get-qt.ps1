@@ -26,7 +26,11 @@ if (-not (Test-Path -LiteralPath $zip)) {
     Write-Host "get-qt: downloading $url (about 250 MB, first build only)"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Invoke-WebRequest $url -OutFile $zip -UseBasicParsing
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha) {
+    # Get-FileHash is not available when this runs under PowerShell 7 -> MSBuild -> Windows PowerShell
+    $stream = [IO.File]::OpenRead($zip)
+    try { $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace("-", "") }
+    finally { $stream.Dispose() }
+    if ($hash -ne $sha) {
         Remove-Item -LiteralPath $zip
         Write-Host "get-qt: error: checksum mismatch: $url"
         exit 1

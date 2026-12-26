@@ -190,6 +190,11 @@ std::string cachedChainState(ChainHost& chain)
     return chain.getCachedState().toStdString();
 }
 
+std::string chainStateWithoutPaths(const std::string& stateUtf8)
+{
+    return ChainHost::withoutPaths(juce::String::fromUTF8(stateUtf8.c_str())).toStdString();
+}
+
 void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain)
 {
     chain.restoreState(juce::String::fromUTF8(stateUtf8.c_str()), sidechain);
