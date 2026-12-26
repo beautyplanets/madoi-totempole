@@ -94,6 +94,7 @@ src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、
             PropertiesLayout.cpp は Qt のヘッダだけを使う(プロパティ画面の番号のボタンを横に並べ直す)
 src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard、
             落ちたときの備え CrashGuard / CrashTrap)
+            LevelMeter.h は libobs にも JUCE にも依存しない(メーター、負荷、加工前後の音量差の計算)
 src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
             両者の境界は HostApi.h(どちらのヘッダにも依存しない)
 tests\      CrashTests: わざと落ちるプラグインで、落ちたときの動きを確かめる(GitHub Actions で動く。ソリューションには入れていない)
