@@ -71,8 +71,13 @@ public:
         downButton.onClick = [this] { moveSelected(+1); };
         bypassButton.onClick = [this] {
             const int row = list.getSelectedRow();
-            if (row >= 0)
-                host.setBypassed(row, !host.getSlotInfo(row).bypassed);
+            if (row < 0)
+                return;
+            const auto info = host.getSlotInfo(row);
+            if (info.stopped)
+                reloadStopped(row, info.name);
+            else
+                host.setBypassed(row, !info.bypassed);
         };
         editButton.onClick = [this] {
             const int row = list.getSelectedRow();
@@ -153,7 +158,9 @@ private:
         juce::String line = juce::String(row + 1) + ". " + info.name;
         if (info.manufacturer.isNotEmpty())
             line << "  -  " << info.manufacturer;
-        if (info.missing)
+        if (info.stopped)
+            line << "  " << text("ChainStopped");
+        else if (info.missing)
             line << "  " << text("ChainMissing");
         else if (info.bypassed)
             line << "  " << text("ChainBypassed");
@@ -195,8 +202,19 @@ private:
         bypassButton.setEnabled(has);
         editButton.setEnabled(has && !host.getSlotInfo(row).missing);
         if (has)
-            bypassButton.setButtonText(host.getSlotInfo(row).bypassed ? text("ChainUnbypass")
-                                                                      : text("ChainBypass"));
+        {
+            const auto info = host.getSlotInfo(row);
+            bypassButton.setButtonText(text(info.stopped ? "ChainReload" : info.bypassed ? "ChainUnbypass" : "ChainBypass"));
+        }
+    }
+
+    // 落ちて止めたプラグインを読み込み直す
+    void reloadStopped(int row, const juce::String& name)
+    {
+        juce::String err;
+        if (!host.reloadStopped(row, err))
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, text("ChainLoadFailed"),
+                                                   name + "\n" + err);
     }
 
     void moveSelected(int delta)
