@@ -143,6 +143,17 @@ private:
             });
             return;
         }
+        if (mode.startsWith("switch-"))
+        {
+            // 空のチェーンへ切り替えて、余韻のために残っている前のチェーンの Bad を落とす
+            vst3host::restoreChain(*chain, "", false);
+            setCrash(mode.fromFirstOccurrenceOf("-", false, false));
+            juce::Timer::callAfterDelay(600, [this] {
+                check(chain->getNumSlots() == 0 && std::abs(level - 1.0f) < 1e-6f, "the new chain is running");
+                end();
+            });
+            return;
+        }
         if (mode == "crash-host")
         {
             int* volatile p = nullptr;
@@ -185,9 +196,9 @@ struct Runner
         }
     }
     // 子プロセスを動かして、終了コードを返す
-    int run(const char* mode, const char* crash = "none") const
+    int run(const juce::String& mode, const char* crash = "none") const
     {
-        print(juce::String("  ") + mode + " (crash: " + crash + ")\n");
+        print("  " + mode + " (crash: " + crash + ")\n");
         juce::ChildProcess p;
         if (!p.start(juce::StringArray { self.getFullPathName(), "--child", work.getFullPathName(), mode, crash }))
             return -1;
@@ -214,6 +225,13 @@ void caught(const Runner& r, const char* how)
     check(r.run("expect-stopped") == 0, "still stopped at the next start");
     check(r.run("reload") == 0, "can be loaded again");
     check(r.run("expect-running") == 0, "and stays loaded");
+}
+
+void caughtInTail(const Runner& r, const char* how)
+{
+    check(r.run(juce::String("switch-") + how) == 0, "the process survived");
+    check(r.log().contains("PLUGIN CRASH  ") && r.log().contains("Bad crashed while processing audio"), "logged");
+    check(r.run("expect-stopped") == 0, "stopped at the next start");
 }
 
 void recovered(const Runner& r, const char* how)
@@ -269,8 +287,12 @@ int runAll(const juce::String& plugin, const juce::File& workDir)
              "process",
 #endif
              "throw" })
+    {
         scenes.push_back({ juce::String("crash while processing audio, the host keeps running: ") + how,
                            [how](const Runner& r) { caught(r, how); }, {} });
+        scenes.push_back({ juce::String("crash in the previous chain after switching: ") + how,
+                           [how](const Runner& r) { caughtInTail(r, how); }, {} });
+    }
     for (auto* how : { "load",
 #if defined(_WIN32)
                        "thread", "system",

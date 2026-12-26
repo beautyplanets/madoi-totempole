@@ -129,6 +129,9 @@ ChainHost::ChainHost(double sr, int numObsChannels)
     loudness.prepare(sampleRate);
     activeChannels = obsChannels;
     chainSwitch.prepare(sampleRate, obsChannels, maxBlockSize);
+    tailScratch.setSize(maxChannels, maxBlockSize);
+    tailScratch.clear();
+    chainTail.prepare(sampleRate);
 }
 
 ChainHost::~ChainHost()
@@ -136,6 +139,7 @@ ChainHost::~ChainHost()
     detached = true;
     window.reset();
     tuneWindow.reset();
+    collectTail(true);
     detachCrashed();
 
     std::vector<std::unique_ptr<Slot>> old;
@@ -175,6 +179,7 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
     juce::ScopedNoDenormals noDenormals;
     const int obsCh = juce::jmin(numChannels, maxChannels);
     const int sideCh = (side != nullptr) ? juce::jmin(numSideChannels, maxChannels) : 0;
+    lastProcessTime.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
 
     for (int pos = 0; pos < numFrames; pos += maxBlockSize)
     {
@@ -189,12 +194,34 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
         const auto now = juce::Time::getMillisecondCounter();
         chainMeters.in.push(block, obsCh, n, sampleRate, now);
         chainSwitch.capture(block, obsCh, n);
-        bool processed = false;
+        // 余韻(前のチェーンの音)を足し終えるまで、ロックを持っておく
+        const juce::ScopedTryLock sl(processLock);
+        const bool processed = sl.isLocked();
+        const bool withTail = processed && chainTail.isActive();
+        float* const* tail = tailScratch.getArrayOfWritePointers();
+        double tailLoad = 0.0;
+        if (processed)
         {
-            const juce::ScopedTryLock sl(processLock);
-            processed = sl.isLocked();
-            if (processed)
-                processSlots(block, obsCh, n, sideCh > 0 ? sideBlock : nullptr, sideCh);
+            // 出力タイミングの調整(同期グループ)用に、今のレイテンシを公開する。
+            // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
+            int latency = 0;
+            for (auto& slot : slots)
+                if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed)
+                    && !slot->crashed.load(std::memory_order_relaxed))
+                    latency += slot->instance->getLatencySamples();
+            reportedLatency.store(latency, std::memory_order_relaxed);
+
+            const float* const* sideIn = sideCh > 0 ? sideBlock : nullptr;
+            const auto begin = juce::Time::getHighResolutionTicks();
+            if (withTail) // 切り替えた直後
+                chainTail.splitInput(block, tail, obsCh, n);
+            processSlots(slots, activeChannels, block, obsCh, n, sideIn, sideCh);
+            if (withTail)
+            {
+                processSlots(tailSlots, tailChannels, tail, obsCh, n, sideIn, sideCh);
+                tailLoad = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - begin)
+                           * sampleRate / n;
+            }
         }
 
         // 元の音と加工後の音の音量差は、オン / オフに関わらず測り続ける(オフの間もプラグインは動いている)
@@ -204,6 +231,8 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
             loudness.pushBefore(dry, chainSwitch.getNumChannels(), n);
             loudness.pushAfter(block, chainSwitch.getNumChannels(), n);
         }
+        if (withTail) // 余韻は音量差の測定に入れない
+            chainTail.addOutput(block, tail, obsCh, n, tailLoad);
         loudness.apply(dry, chainSwitch.getNumChannels(), n, matchActive.load(std::memory_order_relaxed));
 
         // オフのときに元の音へ差し替えるのは、ここだけ
@@ -212,24 +241,15 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
     }
 }
 
-void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
+void ChainHost::processSlots(const std::vector<std::unique_ptr<Slot>>& list, int workChannels,
+                             float* const* planes, int obsCh, int numFrames,
                              const float* const* side, int sideIn) noexcept
 {
-    {
-        // 出力タイミングの調整(同期グループ)用に、今のレイテンシを公開する。
-        // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
-        int latency = 0;
-        for (auto& slot : slots)
-            if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed)
-                && !slot->crashed.load(std::memory_order_relaxed))
-                latency += slot->instance->getLatencySamples();
-        reportedLatency.store(latency, std::memory_order_relaxed);
-    }
-    if (slots.empty())
+    if (list.empty())
         return;
 
     const auto now = juce::Time::getMillisecondCounter();
-    const int workCh = juce::jmax(activeChannels, obsCh);
+    const int workCh = juce::jmax(workChannels, obsCh);
     float* const* work = scratch.getArrayOfWritePointers();
     float* const* sideWork = sideScratch.getArrayOfWritePointers();
 
@@ -251,7 +271,7 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
             juce::FloatVectorOperations::clear(work[c], numFrames);
     };
 
-    for (auto& slot : slots)
+    for (auto& slot : list)
     {
         if (slot->instance == nullptr || slot->crashed.load(std::memory_order_relaxed))
             continue;
@@ -405,13 +425,83 @@ void ChainHost::destroySlot(std::unique_ptr<Slot> slot)
     slot->instance.reset();
 }
 
-void ChainHost::recalcActiveChannels()
+int ChainHost::countChannels(const std::vector<std::unique_ptr<Slot>>& list) const
 {
     int ch = obsChannels;
-    for (auto& s : slots)
+    for (auto& s : list)
         ch = juce::jmax(ch, s->numChannels);
-    activeChannels = juce::jmin(ch, maxChannels);
+    return juce::jmin(ch, maxChannels);
+}
+
+void ChainHost::recalcActiveChannels()
+{
+    activeChannels = countChannels(slots);
     loudness.reset(); // プラグインが入れ替わったので測り直す
+}
+
+//==============================================================================
+// 切り替え。前のチェーンは少しの間残して、余韻を鳴らす(ChainTail.h)
+bool ChainHost::isAudioRunning() const noexcept
+{
+    const auto last = lastProcessTime.load(std::memory_order_relaxed);
+    return last != 0 && juce::Time::getMillisecondCounter() - last < 500;
+}
+
+void ChainHost::swapChain(std::vector<std::unique_ptr<Slot>> next)
+{
+    // 残すのは直前のチェーンだけ。続けて切り替えたときは、その前の余韻が消える(20ms)のを待つ
+    chainTail.stop();
+    for (int i = 0; i < 20 && chainTail.isActive() && isAudioRunning(); ++i)
+        juce::Thread::sleep(5);
+    collectTail(true);
+
+    // 音が流れていないときは余韻も無い(後で流れ始めたときに、古い余韻が出ないように残さない)
+    const bool keepTail = isAudioRunning();
+    {
+        const juce::ScopedLock sl(processLock);
+        slots.swap(next);
+        recalcActiveChannels();
+        if (keepTail)
+        {
+            tailSlots.swap(next);
+            tailChannels = countChannels(tailSlots);
+            chainTail.start();
+        }
+    }
+    if (keepTail)
+        tailTimer.startTimer(200);
+    for (auto& s : next) // ロックの外で破棄
+    {
+        detachIfCrashed(*s);
+        destroySlot(std::move(s));
+    }
+}
+
+void ChainHost::collectTail(bool force)
+{
+    for (auto& s : tailSlots) // 余韻の間に落ちたもの
+        detachIfCrashed(*s);
+    if (!force && !chainTail.isDone() && isAudioRunning())
+        return;
+
+    tailTimer.stopTimer();
+    std::vector<std::unique_ptr<Slot>> old;
+    if (chainTail.isActive())
+    {
+        const juce::ScopedLock sl(processLock);
+        chainTail.reset();
+        old.swap(tailSlots);
+    }
+    else // 音声スレッドはもう触らないので、ロックは要らない(取ると、その間のブロックが素通しになる)
+    {
+        chainTail.reset();
+        old.swap(tailSlots);
+    }
+    for (auto& s : old)
+    {
+        detachIfCrashed(*s);
+        destroySlot(std::move(s));
+    }
 }
 
 //==============================================================================
@@ -707,6 +797,8 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
         cachedState = xmlText;
     }
 
+    chainTail.stop(); // 続けて切り替えたとき: その前の余韻は、読み込みの間に消しておく
+
     // 先に新しいチェーンを全部読み込む。その間、音声スレッドは今のチェーンで処理を続ける
     // (先に空にすると、読み込みが終わるまで加工なしの音が流れてしまう)
     sidechainEnabled = useSidechain; // createSlot が見る
@@ -759,14 +851,8 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
     for (auto& s : slots)
         s->editor.reset();
 
-    {
-        const juce::ScopedLock sl(processLock);
-        slots.swap(loaded);
-        recalcActiveChannels();
-    }
+    swapChain(std::move(loaded));
     updateChainNames();
-    for (auto& s : loaded) // 前のチェーン。ロックの外で破棄
-        destroySlot(std::move(s));
 
     if (onListChanged)
         onListChanged();
