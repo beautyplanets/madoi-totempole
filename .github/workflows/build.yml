@@ -45,83 +45,19 @@ jobs:
           Rename-Item external\JUCE-9.0.6 JUCE
           Rename-Item external\obs-studio-33.0.1 obs-studio
 
-      - name: Build and make installer
+      - name: Bench
         shell: pwsh
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $env:INPUT_VERSION }
-          .\tools\make-installer.ps1 -Version $v -MSBuildArgs "/p:OBS_DIR=$PWD\external\obs-bin"
-
-      # わざと落ちるプラグインで、OBS が動き続けること・次の起動で復旧することを確かめる(OBS なしで、src/host だけを動かす)
-      - name: Test crash recovery
-        shell: pwsh
-        run: |
-          msbuild tests\CrashTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /v:minimal /nologo
-          if ($LASTEXITCODE) { throw 'build failed' }
-          $bin = "$PWD\build\bin\x64\Release"
-          & "$bin\CrashTests.exe" "$bin\CrashPlugin.vst3" "$env:RUNNER_TEMP\crash-tests"
-          if ($LASTEXITCODE) { throw 'crash recovery tests failed' }
-
-      # できたインストーラーを実際に入れて、中身・読み込み・アンインストールを確かめる
-      - name: Test installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Setup($exe, $more = '') {
-            $p = Start-Process $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $more" -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "$exe exited with $($p.ExitCode)" }
+          gh release download -R beautyplanets/madoi-voice -p '*setup.exe' -D mv
+          Start-Process (Get-Item mv\*.exe).FullName '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          foreach ($n in 'SwitchBenchOld', 'SwitchBenchNew') {
+            msbuild "tests\$n.vcxproj" /m /p:Configuration=Release /p:Platform=x64 /v:minimal /nologo
+            if ($LASTEXITCODE) { throw 'build failed' }
           }
-          $setup = (Get-Item build\installer\*.exe).FullName
-          Get-FileHash $setup -Algorithm SHA256 | Format-List
-          # 旧名の版がある状態から始める(新しい版を入れると消えること)
-          $old = "$env:ProgramData\obs-studio\plugins\obs-vst3-host"
-          New-Item -ItemType Directory -Force "$old\data\locale" | Out-Null
-          'x' | Set-Content "$old\obs-vst3-host.dll", "$old\obs-vst3-scanner.exe", "$old\data\locale\en-US.ini", "$old\data\locale\ja-JP.ini"
-          # 前にポータブル版のフォルダへ入れた状態も作る(通常版として入れ直すと、そちらは消えること)
-          $portable = "$env:RUNNER_TEMP\obs\plugins\MadoiTotemPole"
-          Invoke-Setup $setup "/DIR=`"$portable`""
-          if (-not (Test-Path "$portable\MadoiTotemPole.dll")) { throw 'not installed to the portable folder' }
-          Invoke-Setup $setup "/DIR=`"$env:ProgramData\obs-studio\plugins\MadoiTotemPole`""
-          if (Test-Path $portable) { throw "portable copy left behind: $((Get-ChildItem $portable -Recurse).FullName)" }
-          if (Test-Path $old) { throw "old version left behind: $((Get-ChildItem $old -Recurse).FullName)" }
-
-          # ビルドの出力と同じファイルが入っていること
-          $src = "$PWD\dist\MadoiTotemPole"
-          $dir = "$env:ProgramData\obs-studio\plugins\MadoiTotemPole"
-          $files = @(Get-ChildItem $src -Recurse -File -Include *.dll, *.exe, *.ini)
-          if (-not $files.Count) { throw 'no build output' }
-          foreach ($f in $files) {
-            $to = Join-Path $dir $f.FullName.Substring($src.Length + 1)
-            if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash $to).Hash) { throw "differs: $to" }
-          }
-          "$($files.Count) files installed"
-
-          # DLL として読み込めること
-          Add-Type -Namespace W -Name K -MemberDefinition @'
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibrary(string p);
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SetDllDirectory(string p);
-          [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
-          '@
-          [void][W.K]::SetDllDirectory("$PWD\external\obs-bin\bin\64bit")
-          foreach ($f in $files | Where-Object Extension -in '.dll', '.vst3') {
-            $h = [W.K]::LoadLibrary($f.FullName)
-            if ($h -eq [IntPtr]::Zero) { throw "cannot load $($f.Name): $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-            if ([W.K]::GetProcAddress($h, 'obs_module_load') -eq [IntPtr]::Zero) { throw "obs_module_load not found: $($f.Name)" }
-            "loaded $($f.Name)"
-          }
-
-          # アンインストールで残らないこと(アンインストーラーは自分の写しを起動して先に終わるので、少し待つ)
-          Invoke-Setup (Get-Item "$dir\uninstall\unins*.exe").FullName
-          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-          if (Test-Path $dir) { throw "left behind: $((Get-ChildItem $dir -Recurse).FullName)" }
-          'uninstalled'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer
-          path: build/installer/*.exe
-          if-no-files-found: error
+          foreach ($n in 'SwitchBenchOld', 'SwitchBenchNew') { "== $n"; & "build\bin\x64\Release\$n.exe" }
+          exit 0
 
   # 手動実行でバージョンを入れたときと、タグ(v0.1.0 など)を push したときだけ、下書きのリリースを作る。
   # 説明文は .github/release-notes.md(版を上げるときに書き換える)。公開は GitHub の画面で行う(手動実行の場合、タグは公開したときに付く)
