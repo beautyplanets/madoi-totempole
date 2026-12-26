@@ -90,6 +90,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
     <ClCompile Include="..\src\host\ChainWindow.cpp" />
+    <ClCompile Include="..\src\host\CrashGuard.cpp" />
+    <ClCompile Include="..\src\host\CrashTrap.cpp" />
     <ClCompile Include="..\src\host\TuneWindow.cpp" />
     <ClCompile Include="..\src\host\WinModule.cpp" />
     <ClCompile Include="..\src\host\ScanGuard.cpp" />
@@ -103,6 +105,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\PluginCatalog.h" />
     <ClInclude Include="..\src\host\ChainHost.h" />
     <ClInclude Include="..\src\host\ChainWindow.h" />
+    <ClInclude Include="..\src\host\CrashGuard.h" />
+    <ClInclude Include="..\src\host\CrashTrap.h" />
     <ClInclude Include="..\src\host\TuneWindow.h" />
     <ClInclude Include="..\src\host\LevelMeter.h" />
     <ClInclude Include="..\src\host\ScanGuard.h" />
