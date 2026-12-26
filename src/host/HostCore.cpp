@@ -306,6 +306,21 @@ void setChainSidechain(ChainHost& chain, bool enabled)
     chain.setSidechainEnabled(enabled);
 }
 
+void setChainEnabled(ChainHost& chain, bool enabled)
+{
+    chain.setEnabled(enabled);
+}
+
+bool isChainEnabled(ChainHost& chain)
+{
+    return chain.isEnabled();
+}
+
+void setChainEnabledCallback(ChainHost& chain, std::function<void(bool)> cb)
+{
+    chain.setEnabledCallback(std::move(cb));
+}
+
 int chainLatencySamples(ChainHost& chain)
 {
     return chain.getReportedLatencySamples();

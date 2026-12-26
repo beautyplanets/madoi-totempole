@@ -11,6 +11,7 @@
 //     ロックが取れなかったブロックは素通し(無加工)になる。
 #pragma once
 
+#include "ChainSwitch.h"
 #include "JuceIncludes.h"
 
 #include <atomic>
@@ -52,7 +53,16 @@ public:
     void process(float* const* planes, int numChannels, int numFrames,
                  const float* const* side = nullptr, int numSideChannels = 0) noexcept;
 
+    // ---- チェーン全体のオン / オフ(任意スレッド) ----
+    // オフの間もプラグインは動き続け、出力だけが元の音になる(ChainSwitch.h)
+    void setEnabled(bool shouldBeEnabled) noexcept { chainSwitch.setOn(shouldBeEnabled); }
+    bool isEnabled() const noexcept { return chainSwitch.isOn(); }
+
     // ---- メッセージスレッド ----
+    // 画面からオン / オフを切り替えるときはこちら(OBS の設定にも書き込まれる)
+    void setEnabledFromUi(bool shouldBeEnabled);
+    void setEnabledCallback(std::function<void(bool)> cb) { enabledCallback = std::move(cb); }
+
     bool addPlugin(const juce::PluginDescription& desc, juce::String& errorMessage);
     void removeSlot(int index);
     void moveSlot(int from, int to);
@@ -94,6 +104,10 @@ public:
 private:
     struct Slot;
 
+    // プラグインを順にかける。numFrames は maxBlockSize 以下。processLock を取った状態で呼ぶ
+    void processSlots(float* const* planes, int numChannels, int numFrames,
+                      const float* const* side, int numSideChannels) noexcept;
+
     std::unique_ptr<Slot> createSlot(const juce::PluginDescription& desc,
                                      const juce::MemoryBlock* state,
                                      juce::String& errorMessage);
@@ -123,11 +137,13 @@ private:
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> sideScratch;       // サイドチェーンの作業領域
     juce::MidiBuffer midi;
+    ChainSwitch chainSwitch;
 
     mutable juce::CriticalSection cacheLock;
     juce::String cachedState;
 
     std::function<void()> changedCallback;
+    std::function<void(bool)> enabledCallback;
     std::atomic<bool> detached { false };
     std::atomic<int> reportedLatency { 0 };   // process() が毎ブロック更新する
 
