@@ -2,7 +2,7 @@ OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ね�
 
 **入れ方**
 
-1. 下の `MadoiTotemPole-0.1.0-setup.exe` をダウンロードします
+1. 下の `MadoiTotemPole-0.1.1-setup.exe` をダウンロードします
 2. OBS を閉じて実行します。途中の画面は「通常版」のまま進めてください
 3. OBS を起動し、マイクの「フィルタ」→「+」→「MadoiTotemPole」を選びます
 
