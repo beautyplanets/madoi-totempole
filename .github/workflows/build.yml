@@ -18,5 +18,12 @@ jobs:
           'new' | Set-Content "$r\bin\MadoiTotemPole.dll", "$r\bin\MadoiTotemPoleScanner.exe", "$r\data\locale\ja-JP.ini"
           'old' | Set-Content "$d\MadoiTotemPole.dll", "$d\data\locale\ja-JP.ini"
           cmd /c "tools\d2.cmd `"$r\bin\MadoiTotemPole.dll`" `"$r\\`" true `"$d`""
+          $ok = $LASTEXITCODE
           Get-ChildItem $d -Recurse -File | % { "$($_.FullName) $(Get-Content $_)" }
           if ((Get-Content "$d\data\locale\ja-JP.ini") -ne 'new' -or (Get-Content "$d\MadoiTotemPole.dll") -ne 'new') { throw 'not updated' }
+          if ($ok) { throw 'should succeed' }
+          [IO.File]::WriteAllText("$PWD\tools\d3.cmd", $s.Replace($a, 'cmd /c exit 4').Replace('Start-Process xcopy.exe', 'Start-Process nothing.exe'))
+          cmd /c "tools\d3.cmd `"$r\bin\MadoiTotemPole.dll`" `"$r\\`" true `"$d`""
+          "failed copy: exit $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 1) { throw 'should fail' }
+          exit 0
