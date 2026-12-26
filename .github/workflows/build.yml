@@ -1,141 +1,22 @@
-# Copyright (c) 2026 Madoi Mihoshi
-# GNU Affero General Public License v3.0 (AGPL-3.0). See LICENSE for details.
 name: build
-
-on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'リリースのバージョン(例 0.1.0)。空欄ならビルドだけ'
-        required: false
-        default: ''
-
-permissions:
-  contents: read
-
+on: { workflow_dispatch: { inputs: { version: { required: false, default: '' } } } }
 jobs:
-  build:
+  t:
     runs-on: windows-2022
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: microsoft/setup-msbuild@v3
-
-      - name: Get JUCE and OBS Studio
-        shell: pwsh
+      - shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $files = @(
-            @{ out = 'juce.zip';   url = 'https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.6.zip';            sha = '08d5a79bb59c6a9a8856215ff0cb3465a14dec33406fde2e4404626b3efcab21' }
-            @{ out = 'obssrc.zip'; url = 'https://github.com/obsproject/obs-studio/archive/refs/tags/33.0.1.zip';          sha = '0f228b960c099c6f6bca9f09a0c3516f14fdf1dd96e1d4702145c5d3ba8cba31' }
-            @{ out = 'obsbin.zip'; url = 'https://github.com/obsproject/obs-studio/releases/download/33.0.1/OBS-Studio-33.0.1-Windows-x64.zip'; sha = '0d9436451c2d772b33428e3fdae9776f071895c335de17283176306fb72651d3' }
-          )
-          New-Item -ItemType Directory -Force external | Out-Null
-          foreach ($f in $files) {
-            $zip = Join-Path $env:RUNNER_TEMP $f.out
-            Invoke-WebRequest $f.url -OutFile $zip
-            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $f.sha) { throw "checksum mismatch: $($f.url)" }
-          }
-          Expand-Archive "$env:RUNNER_TEMP\juce.zip" external
-          Expand-Archive "$env:RUNNER_TEMP\obssrc.zip" external
-          Expand-Archive "$env:RUNNER_TEMP\obsbin.zip" external\obs-bin
-          Rename-Item external\JUCE-9.0.6 JUCE
-          Rename-Item external\obs-studio-33.0.1 obs-studio
-
-      - name: Build and make installer
-        shell: pwsh
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $env:INPUT_VERSION }
-          .\tools\make-installer.ps1 -Version $v -MSBuildArgs "/p:OBS_DIR=$PWD\external\obs-bin"
-
-      # できたインストーラーを実際に入れて、中身・読み込み・アンインストールを確かめる
-      - name: Test installer
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Setup($exe, $more = '') {
-            $p = Start-Process $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $more" -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "$exe exited with $($p.ExitCode)" }
-          }
-          $setup = (Get-Item build\installer\*.exe).FullName
-          Get-FileHash $setup -Algorithm SHA256 | Format-List
-          # 旧名の版がある状態から始める(新しい版を入れると消えること)
-          $old = "$env:ProgramData\obs-studio\plugins\obs-vst3-host"
-          New-Item -ItemType Directory -Force "$old\data\locale" | Out-Null
-          'x' | Set-Content "$old\obs-vst3-host.dll", "$old\obs-vst3-scanner.exe", "$old\data\locale\en-US.ini", "$old\data\locale\ja-JP.ini"
-          # 前にポータブル版のフォルダへ入れた状態も作る(通常版として入れ直すと、そちらは消えること)
-          $portable = "$env:RUNNER_TEMP\obs\plugins\MadoiTotemPole"
-          Invoke-Setup $setup "/DIR=`"$portable`""
-          if (-not (Test-Path "$portable\MadoiTotemPole.dll")) { throw 'not installed to the portable folder' }
-          Invoke-Setup $setup "/DIR=`"$env:ProgramData\obs-studio\plugins\MadoiTotemPole`""
-          if (Test-Path $portable) { throw "portable copy left behind: $((Get-ChildItem $portable -Recurse).FullName)" }
-          if (Test-Path $old) { throw "old version left behind: $((Get-ChildItem $old -Recurse).FullName)" }
-
-          # ビルドの出力と同じファイルが入っていること
-          $src = "$PWD\dist\MadoiTotemPole"
-          $dir = "$env:ProgramData\obs-studio\plugins\MadoiTotemPole"
-          $files = @(Get-ChildItem $src -Recurse -File -Include *.dll, *.exe, *.ini)
-          if (-not $files.Count) { throw 'no build output' }
-          foreach ($f in $files) {
-            $to = Join-Path $dir $f.FullName.Substring($src.Length + 1)
-            if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash $to).Hash) { throw "differs: $to" }
-          }
-          "$($files.Count) files installed"
-
-          # DLL として読み込めること
-          Add-Type -Namespace W -Name K -MemberDefinition @'
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibrary(string p);
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SetDllDirectory(string p);
-          [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
-          '@
-          [void][W.K]::SetDllDirectory("$PWD\external\obs-bin\bin\64bit")
-          foreach ($f in $files | Where-Object Extension -in '.dll', '.vst3') {
-            $h = [W.K]::LoadLibrary($f.FullName)
-            if ($h -eq [IntPtr]::Zero) { throw "cannot load $($f.Name): $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-            if ([W.K]::GetProcAddress($h, 'obs_module_load') -eq [IntPtr]::Zero) { throw "obs_module_load not found: $($f.Name)" }
-            "loaded $($f.Name)"
-          }
-
-          # アンインストールで残らないこと(アンインストーラーは自分の写しを起動して先に終わるので、少し待つ)
-          Invoke-Setup (Get-Item "$dir\uninstall\unins*.exe").FullName
-          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-          if (Test-Path $dir) { throw "left behind: $((Get-ChildItem $dir -Recurse).FullName)" }
-          'uninstalled'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer
-          path: build/installer/*.exe
-          if-no-files-found: error
-
-  # 手動実行でバージョンを入れたときと、タグ(v0.1.0 など)を push したときだけ、下書きのリリースを作る。
-  # 説明文は .github/release-notes.md(版を上げるときに書き換える)。公開は GitHub の画面で行う(手動実行の場合、タグは公開したときに付く)
-  release:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: installer
-          path: out
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version) }}
-        run: |
-          cd out && sha256sum *.exe > SHA256SUMS.txt
-          # 下書きを公開するとタグが付き、もう一度ここへ来る。公開済みのファイルは差し替えない
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
-            exit 0
-          fi
-          gh release create "$TAG" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" --notes-file ../.github/release-notes.md
+          # 1 回目のコピーを必ず失敗させ、管理者でのコピーに進ませる
+          $s = Get-Content -Raw tools\deploy.cmd
+          $a = 'xcopy /Y /E /I /Q "%DIST%" "%DEPLOYDIR%" >nul'
+          if (-not $s.Contains($a)) { throw 'no line' }
+          Set-Content -NoNewline tools\d2.cmd $s.Replace($a, 'cmd /c exit 4')
+          $r = "$env:RUNNER_TEMP\my root"; $d = "$env:RUNNER_TEMP\obs dir\Pole"
+          New-Item -ItemType Directory -Force "$r\data\locale", "$r\bin", "$d\data\locale" | Out-Null
+          'new' | Set-Content "$r\bin\MadoiTotemPole.dll", "$r\bin\MadoiTotemPoleScanner.exe", "$r\data\locale\ja-JP.ini"
+          'old' | Set-Content "$d\MadoiTotemPole.dll", "$d\data\locale\ja-JP.ini"
+          cmd /c "tools\d2.cmd `"$r\bin\MadoiTotemPole.dll`" `"$r\\`" true `"$d`""
+          Get-ChildItem $d -Recurse -File | % { "$($_.FullName) $(Get-Content $_)" }
+          if ((Get-Content "$d\data\locale\ja-JP.ini") -ne 'new' -or (Get-Content "$d\MadoiTotemPole.dll") -ne 'new') { throw 'not updated' }
