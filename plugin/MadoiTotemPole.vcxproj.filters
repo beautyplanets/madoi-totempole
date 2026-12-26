@@ -9,6 +9,7 @@
     <ClCompile Include="..\src\obs\plugin-main.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\obs\vst3-chain-filter.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\obs\PropertiesLayout.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\obs\PresetDialogs.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\PluginCatalog.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
@@ -16,6 +17,7 @@
     <ClCompile Include="..\src\host\WinModule.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ScanGuard.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\RenamedPlugins.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\MissingPlugins.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ScanCache.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\PluginPicker.cpp"><Filter>host</Filter></ClCompile>
   </ItemGroup>
@@ -27,6 +29,7 @@
     <ClInclude Include="..\src\host\ChainWindow.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ScanGuard.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\RenamedPlugins.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\MissingPlugins.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ScanCache.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\PluginPicker.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\HostLog.h"><Filter>host</Filter></ClInclude>
@@ -34,6 +37,7 @@
     <ClInclude Include="..\shim\obsconfig.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\OutputSync.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\PropertiesLayout.h"><Filter>obs</Filter></ClInclude>
+    <ClInclude Include="..\src\obs\PresetDialogs.h"><Filter>obs</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini"><Filter>config</Filter></None>

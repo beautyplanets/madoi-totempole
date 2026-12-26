@@ -7,6 +7,7 @@
 
 #include "../host/HostApi.h"
 #include "OutputSync.h"
+#include "PresetDialogs.h"
 #include "PropertiesLayout.h"
 
 #include <algorithm>
@@ -799,42 +800,164 @@ void switch_preset(FilterData* f, int index)
 }
 
 //------------------------------------------------------------------------------
-// 設定の書き出しと読み込み(全部の番号をまとめて 1 つの JSON ファイルにする)
+// 設定の書き出しと読み込み(JSON ファイル)。2 種類ある:
+//  - 全部の番号をまとめたもの(kExportFormat)。自分の控え用。ソース名と出力タイミングも入る
+//  - 1 つだけのもの(kSingleFormat)。人に渡す用。チェーンと名前だけで、その人の環境に合わせたもの
+//    (サイドチェーンのソース名、出力タイミング)は入れない。読み込んだ側では、今の設定のものを使う
 constexpr const char* kExportFormatKey = "format";
 constexpr const char* kExportFormat = "MadoiTotemPole settings";
+constexpr const char* kSingleFormat = "MadoiTotemPole preset"; // v0.1.2 までは、これを読まずに断る
+constexpr const char* kVersionKey = "version";
+constexpr const char* kUsesSidechainKey = "uses_sidechain";
+
+bool has_side(const Preset& p)
+{
+    return !p.side.empty() && p.side != kSideNone;
+}
+
+// 選ぶ画面に出す、番号と名前
+std::string preset_label(int index, const Preset& p)
+{
+    const std::string number = std::to_string(index + 1);
+    if (!p.used)
+        return number + " " + obs_module_text("PresetEmpty");
+    return p.name.empty() ? number : number + " " + p.name;
+}
+
+// 今の内容。使っている番号の中身も、実際の設定から取って入れる。UI スレッドで呼ぶ
+std::vector<Preset> snapshot_presets(FilterData* f, int& current)
+{
+    Preset live = capture_live(f);
+    std::lock_guard<std::mutex> lock(f->presetMutex);
+    std::vector<Preset> all(std::begin(f->presets), std::end(f->presets));
+    current = f->presetIndex;
+    live.name = all[current].name;
+    all[current] = live;
+    return all;
+}
+
+// 名前をファイル名に使えるようにする
+std::string file_name_part(const std::string& name)
+{
+    std::string out;
+    for (char c : name)
+        out += ((unsigned char)c < 0x20 || std::strchr("\\/:*?\"<>|", c)) ? '_' : c;
+    while (!out.empty() && (out.back() == '.' || out.back() == ' '))
+        out.pop_back();
+    return out;
+}
 
 void export_presets(FilterData* f)
 {
     if (!can_switch(f))
         return;
-    const std::string path = proplayout::askSavePath(obs_module_text("PresetExport"), obs_module_text("PresetFileKind"),
-                                                     "MadoiTotemPole-settings.json");
+    const char* title = obs_module_text("PresetExport");
+
+    int current = 0;
+    std::vector<Preset> all = snapshot_presets(f, current);
+    std::vector<std::string> items;
+    std::vector<int> numbers; // items の並びに対応する番号。-1 は全部
+    int initial = 0;
+    for (int i = 0; i < kNumPresets; ++i)
+    {
+        if (!all[i].used)
+            continue;
+        if (i == current)
+            initial = (int)items.size();
+        items.push_back(preset_label(i, all[i]));
+        numbers.push_back(i);
+    }
+    items.push_back(obs_module_text("PresetExportAll"));
+    numbers.push_back(-1);
+
+    const int choice = presetdlg::askChoice(title, obs_module_text("PresetExportWhich"), items, initial,
+                                            obs_module_text("PresetNext"), obs_module_text("PresetCancel"));
+    if (choice < 0)
+        return;
+    const int number = numbers[choice];
+    std::string fileName = "MadoiTotemPole-settings.json";
+    if (number >= 0)
+    {
+        const std::string name = file_name_part(all[number].name);
+        fileName = "MadoiTotemPole-preset-" + (name.empty() ? std::to_string(number + 1) : name) + ".json";
+    }
+    const std::string path = proplayout::askSavePath(title, obs_module_text("PresetFileKind"), fileName);
     if (path.empty() || !can_switch(f))
         return;
 
-    Preset live = capture_live(f);
+    all = snapshot_presets(f, current); // 選んでいる間に変わった分も入れる
+    for (Preset& p : all)
+        if (p.used)
+            p.chain = vst3host::chainStateWithoutPaths(p.chain);
+
     obs_data_t* data = obs_data_create();
-    obs_data_set_string(data, kExportFormatKey, kExportFormat);
-    obs_data_set_int(data, "version", 1);
+    obs_data_set_string(data, kExportFormatKey, number < 0 ? kExportFormat : kSingleFormat);
+    obs_data_set_int(data, kVersionKey, 1);
+    if (number < 0)
     {
-        std::lock_guard<std::mutex> lock(f->presetMutex);
-        live.name = f->presets[f->presetIndex].name;
         obs_data_array_t* array = obs_data_array_create();
-        for (int i = 0; i < kNumPresets; ++i)
-        {
-            Preset p = (i == f->presetIndex) ? live : f->presets[i];
-            if (p.used)
-                p.chain = vst3host::chainStateWithoutPaths(p.chain);
+        for (const Preset& p : all)
             push_preset(array, p, p.used);
-        }
         obs_data_set_array(data, kPresetsKey, array);
         obs_data_array_release(array);
-        obs_data_set_int(data, kPresetIndexKey, f->presetIndex);
+        obs_data_set_int(data, kPresetIndexKey, current);
+    }
+    else
+    {
+        const Preset& p = all[number];
+        obs_data_set_string(data, "name", p.name.c_str());
+        obs_data_set_string(data, kStateKey, p.chain.c_str());
+        obs_data_set_bool(data, kUsesSidechainKey, has_side(p));
     }
     const bool ok = obs_data_save_json(data, path.c_str());
     obs_data_release(data);
     if (!ok)
-        proplayout::showWarning(obs_module_text("PresetExport"), obs_module_text("PresetExportFailed"));
+        proplayout::showWarning(title, obs_module_text("PresetExportFailed"));
+}
+
+// 読み込んだファイルの中身
+struct PresetFile
+{
+    bool single = false;
+    bool usesSidechain = false; // single のときだけ
+    Preset presets[kNumPresets]; // single なら先頭だけ
+    int index = 0;
+};
+
+bool read_preset_file(const std::string& path, PresetFile& file)
+{
+    obs_data_t* data = obs_data_create_from_json_file(path.c_str());
+    if (!data)
+        return false;
+    const std::string format = get_string(data, kExportFormatKey);
+    bool ok = false;
+    if (format == kSingleFormat && obs_data_get_int(data, kVersionKey) == 1)
+    {
+        file.single = true;
+        file.usesSidechain = obs_data_get_bool(data, kUsesSidechainKey);
+        Preset& p = file.presets[0];
+        p.used = true;
+        p.name = get_string(data, "name");
+        p.chain = get_string(data, kStateKey);
+        ok = vst3host::isChainState(p.chain);
+    }
+    else if (format == kExportFormat)
+    {
+        ok = read_presets(data, file.presets);
+        file.index = read_preset_index(data);
+        ok = ok && file.presets[file.index].used;
+    }
+    obs_data_release(data);
+
+    for (Preset& p : file.presets)
+    {
+        // 人からもらったファイルに書かれた場所のプラグインは読み込まない。必ずスキャン済みの一覧から探す
+        p.chain = vst3host::chainStateWithoutPaths(p.chain);
+        for (char& c : p.name) // 名前は 1 行
+            if ((unsigned char)c < 0x20)
+                c = ' ';
+    }
+    return ok;
 }
 
 void import_presets(FilterData* f)
@@ -843,34 +966,154 @@ void import_presets(FilterData* f)
         return;
     const char* title = obs_module_text("PresetImport");
     const std::string path = proplayout::askOpenPath(title, obs_module_text("PresetFileKind"));
-    if (path.empty())
+    if (path.empty() || !can_switch(f))
         return;
 
-    Preset loaded[kNumPresets];
-    int index = 0;
-    bool ok = false;
-    if (obs_data_t* data = obs_data_create_from_json_file(path.c_str()))
-    {
-        ok = get_string(data, kExportFormatKey) == kExportFormat && read_presets(data, loaded);
-        index = read_preset_index(data);
-        obs_data_release(data);
-    }
-    if (!ok || !loaded[index].used)
+    PresetFile file;
+    if (!read_preset_file(path, file))
     {
         proplayout::showWarning(title, obs_module_text("PresetImportFailed"));
         return;
     }
-    if (!proplayout::askYesNo(title, obs_module_text("PresetImportConfirm"), obs_module_text("PresetImportYes"),
-                              obs_module_text("PresetImportNo"))
-        || !can_switch(f))
-        return;
 
+    presetdlg::ImportRequest request;
+    request.texts = { title,
+                      obs_module_text("PresetImportSource"),
+                      obs_module_text("PresetImportTarget"),
+                      obs_module_text("PresetImportChooseTarget"),
+                      obs_module_text("PresetMissing"),
+                      obs_module_text("PresetMissingKeep"),
+                      obs_module_text("PresetMissingNoAlternative"),
+                      obs_module_text("PresetImportOk"),
+                      obs_module_text("PresetCancel") };
+    std::vector<int> numbers; // sources の並びに対応する、ファイルの中の番号。-1 は全部
+    if (file.single)
+    {
+        const std::string& name = file.presets[0].name;
+        request.sources.push_back(name.empty() ? obs_module_text("PresetNoName") : name);
+        numbers.push_back(0);
+    }
+    else
+    {
+        request.firstIsAll = true;
+        request.sources.push_back(obs_module_text("PresetImportAll"));
+        numbers.push_back(-1);
+        for (int i = 0; i < kNumPresets; ++i)
+            if (file.presets[i].used)
+            {
+                request.sources.push_back(preset_label(i, file.presets[i]));
+                numbers.push_back(i);
+            }
+    }
+
+    bool sideChosen = false;
+    {
+        obs_data_t* settings = obs_source_get_settings(f->context);
+        const std::string side = get_string(settings, kSideKey);
+        sideChosen = !side.empty() && side != kSideNone;
+        obs_data_release(settings);
+    }
     {
         std::lock_guard<std::mutex> lock(f->presetMutex);
-        std::copy(std::begin(loaded), std::end(loaded), std::begin(f->presets));
-        f->presetIndex = index;
+        for (int i = 0; i < kNumPresets; ++i)
+        {
+            std::string label = preset_label(i, f->presets[i]);
+            if (i == f->presetIndex)
+                label += std::string(" ") + obs_module_text("PresetInUse");
+            request.targets.push_back(label);
+            if (request.target < 0 && !f->presets[i].used && i != f->presetIndex)
+                request.target = i; // 最初の空き番号
+        }
     }
-    apply_preset(f, loaded[index], true);
+
+    std::vector<vst3host::MissingPlugin> missing; // 画面で選ばれているものの分
+    request.describe = [&](int source) {
+        const int number = numbers[source];
+        std::vector<std::string> chains;
+        for (int i = 0; i < kNumPresets; ++i)
+            if (file.presets[i].used && (number < 0 || number == i))
+                chains.push_back(file.presets[i].chain);
+        missing = vst3host::findMissingPlugins(chains);
+
+        presetdlg::SourceInfo info;
+        if (number >= 0)
+            info.note = obs_module_text("PresetImportNote");
+        if (file.single && file.usesSidechain && !sideChosen)
+            info.note += std::string("\n") + obs_module_text("PresetImportSideNote");
+        for (const auto& m : missing)
+        {
+            presetdlg::MissingRow row { m.label, {} };
+            for (const auto& a : m.alternatives)
+                row.alternatives.push_back(a.label);
+            info.missing.push_back(std::move(row));
+        }
+        return info;
+    };
+
+    const presetdlg::ImportAnswer answer = presetdlg::askImport(request);
+    if (!answer.ok || !can_switch(f))
+        return;
+    const int number = numbers[answer.source];
+
+    // 今ある設定が消えるときは確かめる
+    bool overwrites = number < 0;
+    std::string question = obs_module_text("PresetImportConfirm");
+    if (number >= 0)
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        const Preset& to = f->presets[answer.target];
+        overwrites = to.used || answer.target == f->presetIndex;
+        question = preset_label(answer.target, to) + "\n" + obs_module_text("PresetImportOverwrite");
+    }
+    if (overwrites
+        && (!proplayout::askYesNo(title, question, obs_module_text("PresetImportYes"),
+                                  obs_module_text("PresetImportNo"))
+            || !can_switch(f)))
+        return;
+
+    std::vector<vst3host::PluginReplacement> replacements;
+    for (size_t i = 0; i < missing.size() && i < answer.alternatives.size(); ++i)
+        if (answer.alternatives[i] >= 0)
+            replacements.push_back({ missing[i].key, missing[i].alternatives[answer.alternatives[i]].id });
+    for (Preset& p : file.presets)
+        if (p.used)
+            p.chain = vst3host::replaceMissingPlugins(p.chain, replacements);
+
+    if (number < 0)
+    {
+        {
+            std::lock_guard<std::mutex> lock(f->presetMutex);
+            std::copy(std::begin(file.presets), std::end(file.presets), std::begin(f->presets));
+            f->presetIndex = file.index;
+        }
+        apply_preset(f, file.presets[file.index], true);
+        return;
+    }
+
+    Preset p = file.presets[number];
+    if (file.single) // ファイルに無いものは、今の設定から写す
+    {
+        const Preset live = capture_live(f);
+        p.side = live.side;
+        p.delayMs = live.delayMs;
+        p.group = live.group;
+        p.measureRef = live.measureRef;
+        p.measureAuto = live.measureAuto;
+    }
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        f->presets[answer.target] = p;
+        active = answer.target == f->presetIndex;
+    }
+    if (active)
+    {
+        apply_preset(f, p, true);
+        return;
+    }
+    obs_data_t* settings = obs_source_get_settings(f->context);
+    store_presets(f, settings);
+    obs_data_release(settings);
 }
 
 // プロパティ画面を作り直す。押されたボタンの処理から抜けた後に行う(その場で作り直すとボタンごと消えるため)

@@ -473,7 +473,7 @@ juce::String ChainHost::withoutPaths(const juce::String& xmlText)
         {
             // 別の OS で書いたパスでも切れるように、区切りは両方見る
             const auto file = pd->getStringAttribute("file");
-            pd->setAttribute("file", file.substring(file.lastIndexOfAnyOf("/\\") + 1));
+            pd->setAttribute("file", file.substring(file.lastIndexOfAnyOf("/\\:") + 1));
         }
     return root->toString(juce::XmlElement::TextFormat().singleLine().withoutHeader());
 }
