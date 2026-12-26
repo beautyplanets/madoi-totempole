@@ -7,6 +7,7 @@
 #include "PluginCatalog.h"
 #include "HostText.h"
 #include "RenamedPlugins.h"
+#include "TuneWindow.h"
 
 namespace vst3host {
 
@@ -21,9 +22,47 @@ struct ChainHost::Slot
     int mainInChannels = 0;           // メイン入力のチャンネル数
     int sideChannels = 0;             // サイドチェーン入力のチャンネル数(無効なら 0)
     int outChannels = 0;
+    LevelMeter inMeter, outMeter;
+    LoadMeter loadMeter;
 
     // instance より後に宣言 → 先に破棄される(エディタはプラグイン本体より先に消す必要がある)
     std::unique_ptr<PluginEditorWindow> editor;
+};
+
+// 作った時点の音を入力、抜ける時点の音を出力としてメーターに渡す
+struct ChainHost::MeterScope
+{
+    MeterScope(Slot& s, float* const* w, int numFrames, double rate, juce::uint32 nowMs) noexcept
+        : slot(s), work(w), n(numFrames), sampleRate(rate), now(nowMs)
+    {
+        slot.inMeter.push(work, slot.mainInChannels, n, sampleRate, now);
+    }
+    ~MeterScope() { slot.outMeter.push(work, slot.outChannels, n, sampleRate, now); }
+
+    Slot& slot;
+    float* const* work;
+    const int n;
+    const double sampleRate;
+    const juce::uint32 now;
+};
+
+// 作ってから抜けるまでにかかった時間を、プラグインの負荷として測る
+struct ChainHost::LoadScope
+{
+    LoadScope(Slot& s, double seconds, juce::uint32 nowMs) noexcept
+        : slot(s), length(seconds), now(nowMs), start(juce::Time::getHighResolutionTicks())
+    {
+    }
+    ~LoadScope()
+    {
+        slot.loadMeter.push(juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - start),
+                            length, now);
+    }
+
+    Slot& slot;
+    const double length;
+    const juce::uint32 now;
+    const juce::int64 start;
 };
 
 //==============================================================================
@@ -81,13 +120,16 @@ ChainHost::ChainHost(double sr, int numObsChannels)
     sideScratch.setSize(maxChannels, maxBlockSize);
     sideScratch.clear();
     midi.ensureSize(256);
+    loudness.prepare(sampleRate);
     activeChannels = obsChannels;
+    chainSwitch.prepare(sampleRate, obsChannels, maxBlockSize);
 }
 
 ChainHost::~ChainHost()
 {
     detached = true;
     window.reset();
+    tuneWindow.reset();
 
     std::vector<std::unique_ptr<Slot>> old;
     {
@@ -103,9 +145,49 @@ ChainHost::~ChainHost()
 void ChainHost::process(float* const* planes, int numChannels, int numFrames,
                         const float* const* side, int numSideChannels) noexcept
 {
-    const juce::ScopedTryLock sl(processLock);
-    if (!sl.isLocked())
-        return;
+    juce::ScopedNoDenormals noDenormals;
+    const int obsCh = juce::jmin(numChannels, maxChannels);
+    const int sideCh = (side != nullptr) ? juce::jmin(numSideChannels, maxChannels) : 0;
+
+    for (int pos = 0; pos < numFrames; pos += maxBlockSize)
+    {
+        const int n = juce::jmin(maxBlockSize, numFrames - pos);
+        float* block[maxChannels];
+        const float* sideBlock[maxChannels];
+        for (int c = 0; c < obsCh; ++c)
+            block[c] = planes[c] + pos;
+        for (int c = 0; c < sideCh; ++c)
+            sideBlock[c] = side[c] + pos;
+
+        const auto now = juce::Time::getMillisecondCounter();
+        chainMeters.in.push(block, obsCh, n, sampleRate, now);
+        chainSwitch.capture(block, obsCh, n);
+        bool processed = false;
+        {
+            const juce::ScopedTryLock sl(processLock);
+            processed = sl.isLocked();
+            if (processed)
+                processSlots(block, obsCh, n, sideCh > 0 ? sideBlock : nullptr, sideCh);
+        }
+
+        // 元の音と加工後の音の音量差は、オン / オフに関わらず測り続ける(オフの間もプラグインは動いている)
+        float* const* dry = chainSwitch.align(n, reportedLatency.load(std::memory_order_relaxed));
+        if (processed)
+        {
+            loudness.pushBefore(dry, chainSwitch.getNumChannels(), n);
+            loudness.pushAfter(block, chainSwitch.getNumChannels(), n);
+        }
+        loudness.apply(dry, chainSwitch.getNumChannels(), n, matchActive.load(std::memory_order_relaxed));
+
+        // オフのときに元の音へ差し替えるのは、ここだけ
+        chainSwitch.mix(block, n);
+        chainMeters.out.push(block, obsCh, n, sampleRate, now);
+    }
+}
+
+void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
+                             const float* const* side, int sideIn) noexcept
+{
     {
         // 出力タイミングの調整(同期グループ)用に、今のレイテンシを公開する。
         // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
@@ -118,71 +200,66 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
     if (slots.empty())
         return;
 
-    juce::ScopedNoDenormals noDenormals;
-
-    const int obsCh = juce::jmin(numChannels, maxChannels);
+    const auto now = juce::Time::getMillisecondCounter();
     const int workCh = juce::jmax(activeChannels, obsCh);
     float* const* work = scratch.getArrayOfWritePointers();
     float* const* sideWork = sideScratch.getArrayOfWritePointers();
-    const int sideIn = (side != nullptr) ? juce::jmin(numSideChannels, maxChannels) : 0;
 
-    for (int pos = 0; pos < numFrames; pos += maxBlockSize)
+    // OBS → 作業バッファ(モノラル入力はステレオ側へ複製、余りのチャンネルは無音)
+    for (int c = 0; c < workCh; ++c)
     {
-        const int n = juce::jmin(maxBlockSize, numFrames - pos);
-
-        // OBS → 作業バッファ(モノラル入力はステレオ側へ複製、余りのチャンネルは無音)
-        for (int c = 0; c < workCh; ++c)
-        {
-            if (c < obsCh)
-                juce::FloatVectorOperations::copy(work[c], planes[c] + pos, n);
-            else if (obsCh == 1 && c == 1)
-                juce::FloatVectorOperations::copy(work[c], planes[0] + pos, n);
-            else
-                juce::FloatVectorOperations::clear(work[c], n);
-        }
-
-        for (auto& slot : slots)
-        {
-            if (slot->instance == nullptr || slot->bypassed.load(std::memory_order_relaxed))
-                continue;
-            if (slot->instance->isSuspended())
-                continue;
-
-            midi.clear();
-            if (slot->sideChannels == 0)
-            {
-                // 作業バッファを参照するだけの AudioBuffer(確保は発生しない)
-                juce::AudioBuffer<float> view(work, slot->numChannels, n);
-                slot->instance->processBlock(view, midi);
-                continue;
-            }
-
-            // サイドチェーンあり: [メイン入力][サイドチェーン] の順に並べる(JUCE の約束)。
-            // サイドチェーンは毎回コピーし直す(プラグインが書き換えても次のプラグインに影響しない)
-            const int mainIn = slot->mainInChannels, sc = slot->sideChannels;
-            for (int c = 0; c < sc; ++c)
-            {
-                if (sideIn > 0)
-                    juce::FloatVectorOperations::copy(sideWork[c], side[juce::jmin(c, sideIn - 1)] + pos, n);
-                else
-                    juce::FloatVectorOperations::clear(sideWork[c], n);
-            }
-            const int total = juce::jmax(mainIn + sc, slot->outChannels);
-            float* ptrs[maxChannels * 2];
-            for (int c = 0; c < total; ++c)
-                ptrs[c] = (c < mainIn) ? work[c] : (c < mainIn + sc ? sideWork[c - mainIn] : work[c]);
-            juce::AudioBuffer<float> view(ptrs, total, n);
-            slot->instance->processBlock(view, midi);
-            // 出力がサイドチェーンの位置に重なった分(メイン入力より出力が多いとき)を作業バッファへ戻す
-            for (int c = mainIn; c < slot->outChannels; ++c)
-                if (ptrs[c] != work[c])
-                    juce::FloatVectorOperations::copy(work[c], ptrs[c], n);
-        }
-
-        // 作業バッファ → OBS
-        for (int c = 0; c < obsCh; ++c)
-            juce::FloatVectorOperations::copy(planes[c] + pos, work[c], n);
+        if (c < obsCh)
+            juce::FloatVectorOperations::copy(work[c], planes[c], numFrames);
+        else if (obsCh == 1 && c == 1)
+            juce::FloatVectorOperations::copy(work[c], planes[0], numFrames);
+        else
+            juce::FloatVectorOperations::clear(work[c], numFrames);
     }
+
+    for (auto& slot : slots)
+    {
+        if (slot->instance == nullptr)
+            continue;
+        // バイパス中も、通っている音をメーターに出す(入力と出力は同じ振れになる)
+        const MeterScope meters(*slot, work, numFrames, sampleRate, now);
+        if (slot->bypassed.load(std::memory_order_relaxed) || slot->instance->isSuspended())
+            continue;
+
+        const LoadScope load(*slot, numFrames / sampleRate, now);
+        midi.clear();
+        if (slot->sideChannels == 0)
+        {
+            // 作業バッファを参照するだけの AudioBuffer(確保は発生しない)
+            juce::AudioBuffer<float> view(work, slot->numChannels, numFrames);
+            slot->instance->processBlock(view, midi);
+            continue;
+        }
+
+        // サイドチェーンあり: [メイン入力][サイドチェーン] の順に並べる(JUCE の約束)。
+        // サイドチェーンは毎回コピーし直す(プラグインが書き換えても次のプラグインに影響しない)
+        const int mainIn = slot->mainInChannels, sc = slot->sideChannels;
+        for (int c = 0; c < sc; ++c)
+        {
+            if (sideIn > 0)
+                juce::FloatVectorOperations::copy(sideWork[c], side[juce::jmin(c, sideIn - 1)], numFrames);
+            else
+                juce::FloatVectorOperations::clear(sideWork[c], numFrames);
+        }
+        const int total = juce::jmax(mainIn + sc, slot->outChannels);
+        float* ptrs[maxChannels * 2];
+        for (int c = 0; c < total; ++c)
+            ptrs[c] = (c < mainIn) ? work[c] : (c < mainIn + sc ? sideWork[c - mainIn] : work[c]);
+        juce::AudioBuffer<float> view(ptrs, total, numFrames);
+        slot->instance->processBlock(view, midi);
+        // 出力がサイドチェーンの位置に重なった分(メイン入力より出力が多いとき)を作業バッファへ戻す
+        for (int c = mainIn; c < slot->outChannels; ++c)
+            if (ptrs[c] != work[c])
+                juce::FloatVectorOperations::copy(work[c], ptrs[c], numFrames);
+    }
+
+    // 作業バッファ → OBS
+    for (int c = 0; c < obsCh; ++c)
+        juce::FloatVectorOperations::copy(planes[c], work[c], numFrames);
 }
 
 //==============================================================================
@@ -287,6 +364,7 @@ void ChainHost::recalcActiveChannels()
     for (auto& s : slots)
         ch = juce::jmax(ch, s->numChannels);
     activeChannels = juce::jmin(ch, maxChannels);
+    loudness.reset(); // プラグインが入れ替わったので測り直す
 }
 
 //==============================================================================
@@ -343,7 +421,15 @@ void ChainHost::setBypassed(int index, bool shouldBypass)
     if (!juce::isPositiveAndBelow(index, (int)slots.size()))
         return;
     slots[(size_t)index]->bypassed = shouldBypass;
+    loudness.reset();
     notifyChanged();
+}
+
+void ChainHost::setEnabledFromUi(bool shouldBeEnabled)
+{
+    setEnabled(shouldBeEnabled);
+    if (!detached && enabledCallback)
+        enabledCallback(shouldBeEnabled);
 }
 
 void ChainHost::openEditor(int index)
@@ -549,6 +635,52 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
 }
 
 //==============================================================================
+ChainHost::Levels ChainHost::getSlotLevels(int index) const
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return {};
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto& s = *slots[(size_t)index];
+    return { s.inMeter.read(now), s.outMeter.read(now) };
+}
+
+float ChainHost::getSlotLoad(int index) const
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return 0.0f;
+    const auto& s = *slots[(size_t)index];
+    return s.bypassed.load() ? 0.0f : s.loadMeter.read(juce::Time::getMillisecondCounter());
+}
+
+ChainHost::Levels ChainHost::getChainLevels() const
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    return { chainMeters.in.read(now), chainMeters.out.read(now) };
+}
+
+void ChainHost::setLoudnessMatch(bool on)
+{
+    matchWanted = on;
+    matchActive = matchWanted && tuneShowing;
+}
+
+void ChainHost::setTuneWindowShowing(bool showing)
+{
+    tuneShowing = showing;
+    matchActive = matchWanted && tuneShowing;
+}
+
+void ChainHost::showTuneWindow(const juce::String& title)
+{
+    if (tuneWindow == nullptr)
+        tuneWindow = std::make_unique<TuneWindow>(*this, title);
+    else
+        tuneWindow->setName(title);
+
+    tuneWindow->setVisible(true);
+    tuneWindow->toFront(true);
+}
+
 void ChainHost::showWindow(const juce::String& title)
 {
     if (window == nullptr)

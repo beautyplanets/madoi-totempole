@@ -24,8 +24,8 @@
 #pragma comment(lib, "shell32.lib")
 
 // 今の版の番号。installer\MadoiTotemPole.iss の AppVersion を、ビルド時に vcxproj から渡している
-#ifndef MADOITOTEMPOLE_VERSION
-#error MADOITOTEMPOLE_VERSION is not defined
+#ifndef MADOI_APP_VERSION
+#error MADOI_APP_VERSION is not defined
 #endif
 #define VERSION_STRING_(x) #x
 #define VERSION_STRING(x) VERSION_STRING_(x)
@@ -34,8 +34,7 @@ namespace updatecheck {
 
 namespace {
 
-constexpr const char* kCurrentVersion = VERSION_STRING(MADOITOTEMPOLE_VERSION);
-static_assert(sizeof(VERSION_STRING(MADOITOTEMPOLE_VERSION)) >= sizeof("0.0.0"), "AppVersion was not found");
+constexpr const char* kCurrentVersion = VERSION_STRING(MADOI_APP_VERSION);
 
 // 改造版を配るときは、この 3 つを自分のリポジトリに変える
 constexpr const wchar_t* kApiHost = L"api.github.com";

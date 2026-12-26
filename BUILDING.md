@@ -93,9 +93,11 @@ Debug ビルドでは JUCE の `jassert` で止まることがある(多くは�
 ```
 src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、フィルタのコールバック)
             OutputSync.h は libobs にも JUCE にも依存しない(出力ディレイとズレの解析)
+            RemoteControl.cpp は obs-websocket とのやり取り(libobs の proc_handler を通すので、リンクもヘッダも要らない)
             PropertiesLayout.cpp は Qt のヘッダだけを使う(プロパティ画面の番号のボタンを横に並べ直す)
             UpdateCheck.cpp は GitHub のリリースに新しい版が無いかを調べる(WinHTTP。専用のスレッド)
 src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard)
+            LevelMeter.h は libobs にも JUCE にも依存しない(メーター、負荷、加工前後の音量差の計算)
 src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
             両者の境界は HostApi.h(どちらのヘッダにも依存しない)
 shim\       obsconfig.h(OBS のビルド時に生成されるヘッダの代わり)
