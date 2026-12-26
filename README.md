@@ -17,13 +17,14 @@ flowchart LR
 
 > **English:** A free OBS Studio audio filter that runs a chain of 64-bit VST3 plug-ins on any audio source. Windows x64, OBS Studio 33.0 or later. The UI is in Japanese and English.
 > Install it from [Releases](https://github.com/beautyplanets/madoi-totempole/releases), then add **MadoiTotemPole** from *Filters* of an audio source, scan your plug-ins, and add them to the chain.
-> You are welcome to modify and redistribute the software under the license. The author does not take feature requests or provide individual support. If you run into trouble, try asking an AI assistant with this README and the source code.
+> You are welcome to modify and redistribute the software under the license. The author does not take feature requests or provide individual support. If you run into trouble, try asking an AI assistant with this README, the source code, and the file made by **Export diagnostics** in the filter properties.
 
 ## ご利用にあたって
 
 - ソースコードを公開しています。改造や再配布は、ライセンスの範囲で自由に行っていただけます。
 - 機能の追加や新しいプラグインの制作は、作者のペースで続けていきます。個別のご要望への対応は行っておりません。あらかじめご了承ください。
 - 個別のサポートは行っておりません。お困りのときは、この README やソースコードを AI アシスタントに読み込ませて相談していただくと、解決の手がかりが得られます。
+  「[診断情報を書き出す](#診断情報を-ai-に渡して相談する)」で作ったファイルを一緒に渡すと、より的確な答えになります。
 
 ## できること
 
@@ -80,6 +81,20 @@ flowchart LR
 | プラグインを更新したのに変わらない | スキャン画面の「全部スキャンし直す」を押す |
 | 「[読み込み失敗]」と出る | そのプラグインが見つからない。入れ直すと、設定ごと元に戻る |
 | 声が映像より遅れる | 先読みするプラグインの分だけ遅れる。遅れはチェーンの画面の「合計レイテンシ」に出る |
+
+### 診断情報を AI に渡して相談する
+
+上の表で直らないときは、フィルタのプロパティの下の方にある「診断情報を書き出す」を押す。今の状態が 1 つのテキストファイルになる。
+ファイルの「困っていること」に症状を書き足して、AI アシスタントに渡す。
+
+| 入るもの | 入らないもの |
+|---|---|
+| MadoiTotemPole・OBS・Windows の版、CPU とメモリ | PC のユーザー名とコンピューター名 |
+| MadoiTotemPole を付けた全部のソースの、チェーンの構成(プラグイン名、版、レイテンシ、読み込めない理由) | ソース・フィルタ・プリセット・同期グループの名前(ソースと同期グループは番号になる) |
+| 出力タイミングの値、同じソースに付いているフィルタの種類 | プラグインのつまみの値 |
+| 無視リストと、スキャンのログ(最後の 200 行と、それより前の失敗の行) | フォルダの場所(ファイル名だけになる) |
+
+ファイルはどこにも送信されない。渡す前に中身を読んで確かめられる。
 
 アンインストールは、Windows の「設定」→「アプリ」→「MadoiTotemPole」から。設定(`%APPDATA%\obs-studio\plugin_config\MadoiTotemPole`)は残ります。
 

@@ -14,6 +14,7 @@
     <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainWindow.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\WinModule.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\Diagnostics.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ScanGuard.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\RenamedPlugins.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ScanCache.cpp"><Filter>host</Filter></ClCompile>
@@ -21,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\src\host\HostApi.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\Diagnostics.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\JuceIncludes.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\PluginCatalog.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ChainHost.h"><Filter>host</Filter></ClInclude>

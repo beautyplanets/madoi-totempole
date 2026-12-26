@@ -242,23 +242,24 @@ void arrangeLater(Texts texts)
     });
 }
 
-static QString jsonFilter(const std::string& fileKind)
+static QString fileFilter(const std::string& fileKind, const std::string& pattern = "*.json")
 {
-    return QString::fromStdString(fileKind) + QStringLiteral(" (*.json)");
+    return QString::fromStdString(fileKind + " (" + pattern + ")");
 }
 
-std::string askSavePath(const std::string& title, const std::string& fileKind, const std::string& fileName)
+std::string askSavePath(const std::string& title, const std::string& fileKind, const std::string& fileName,
+                        const std::string& pattern)
 {
     return QFileDialog::getSaveFileName(QApplication::activeWindow(), QString::fromStdString(title),
                                         QDir::home().filePath(QString::fromStdString(fileName)),
-                                        jsonFilter(fileKind))
+                                        fileFilter(fileKind, pattern))
         .toStdString();
 }
 
 std::string askOpenPath(const std::string& title, const std::string& fileKind)
 {
     return QFileDialog::getOpenFileName(QApplication::activeWindow(), QString::fromStdString(title), QDir::homePath(),
-                                        jsonFilter(fileKind))
+                                        fileFilter(fileKind))
         .toStdString();
 }
 
@@ -277,6 +278,11 @@ bool askYesNo(const std::string& title, const std::string& text, const std::stri
 void showWarning(const std::string& title, const std::string& text)
 {
     QMessageBox::warning(QApplication::activeWindow(), QString::fromStdString(title), QString::fromStdString(text));
+}
+
+void showInfo(const std::string& title, const std::string& text)
+{
+    QMessageBox::information(QApplication::activeWindow(), QString::fromStdString(title), QString::fromStdString(text));
 }
 
 } // namespace proplayout

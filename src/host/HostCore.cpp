@@ -3,6 +3,7 @@
 // HostCore.cpp
 // HostApi.h の実装(JUCE側)。JUCE の初期化・終了と、チェーンの安全な破棄を担当する。
 #include "HostApi.h"
+#include "Diagnostics.h"
 #include "HostLog.h"
 #include "HostText.h"
 #include "ChainHost.h"
@@ -298,6 +299,21 @@ std::string describeChain(ChainHost& chain)
 void setChainChangedCallback(ChainHost& chain, std::function<void()> cb)
 {
     chain.setChangedCallback(std::move(cb));
+}
+
+std::string diagnosticsEnvironment()
+{
+    return describeEnvironment().toStdString();
+}
+
+std::string diagnosticsScan()
+{
+    return describeScan().toStdString();
+}
+
+std::string diagnosticsChain(ChainHost& chain)
+{
+    return chain.describeForDiagnostics().toStdString();
 }
 
 } // namespace vst3host

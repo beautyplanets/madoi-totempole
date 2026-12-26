@@ -15,7 +15,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -873,6 +875,166 @@ void import_presets(FilterData* f)
     apply_preset(f, loaded[index], true);
 }
 
+//------------------------------------------------------------------------------
+// 診断情報の書き出し(版・チェーンの構成・スキャンのログを、AI などに渡せる 1 つのファイルにする)。
+// ソース・フィルタ・プリセット・同期グループの名前は、本人の名前などが入りうるので載せず、番号に置き換える
+
+// 名前の代わりに付ける番号。同じ名前には同じ番号を返す
+struct Aliases
+{
+    std::map<std::string, int> numbers;
+    std::string of(const std::string& name, const char* key)
+    {
+        const int n = numbers.emplace(name, (int)numbers.size() + 1).first->second;
+        return std::string(obs_module_text(key)) + " " + std::to_string(n);
+    }
+};
+
+std::string diag_line(const char* key, const std::string& value)
+{
+    return std::string("- ") + obs_module_text(key) + ": " + value + "\n";
+}
+
+// ほかのソースを名前で指している設定。選んだソースが今あるかどうかも書く
+std::string diag_source_ref(const std::string& name, Aliases& sources)
+{
+    if (name.empty() || name == kSideNone)
+        return obs_module_text("SidechainNone");
+    std::string t = sources.of(name, "DiagSource");
+    if (obs_source_t* src = obs_get_source_by_name(name.c_str()))
+    {
+        const char* id = obs_source_get_unversioned_id(src);
+        t += std::string(" (") + (id ? id : "?") + ")";
+        obs_source_release(src);
+    }
+    else
+        t += std::string(" ") + obs_module_text("DiagSourceMissing");
+    return t;
+}
+
+// 付いているフィルタの種類を、かかる順に並べる
+void diag_filter_kind(obs_source_t*, obs_source_t* filter, void* param)
+{
+    auto& t = *static_cast<std::string*>(param);
+    const char* id = obs_source_get_unversioned_id(filter);
+    t += (t.empty() ? "" : " > ") + std::string(id ? id : "?");
+    if (!obs_source_enabled(filter))
+        t += std::string(" ") + obs_module_text("DiagOff");
+}
+
+std::string diag_filter(FilterData* m, Aliases& sources, Aliases& groups)
+{
+    std::string t;
+    if (obs_source_t* parent = obs_filter_get_parent(m->context))
+    {
+        const char* name = obs_source_get_name(parent);
+        t += diag_line("DiagParent", diag_source_ref(name ? name : "", sources));
+        std::string kinds;
+        obs_source_enum_filters(parent, diag_filter_kind, &kinds);
+        t += diag_line("DiagFilters", kinds);
+        t += diag_line("DiagMuted", obs_module_text(obs_source_muted(parent) ? "DiagYes" : "DiagNo"));
+        t += diag_line("DiagSyncOffset", format_ms((double)obs_source_get_sync_offset(parent) / 1e6));
+        const auto monitoring = obs_source_get_monitoring_type(parent);
+        t += diag_line("DiagMonitoring",
+                       obs_module_text(monitoring == OBS_MONITORING_TYPE_NONE           ? "DiagMonitorOff"
+                                       : monitoring == OBS_MONITORING_TYPE_MONITOR_ONLY ? "DiagMonitorOnly"
+                                                                                        : "DiagMonitorAndOutput"));
+    }
+    t += diag_line("DiagFilterOn", obs_module_text(obs_source_enabled(m->context) ? "DiagYes" : "DiagNo"));
+
+    obs_data_t* settings = obs_source_get_settings(m->context);
+    t += diag_line("DiagSidechain", diag_source_ref(get_string(settings, kSideKey), sources));
+    t += diag_line("DiagMeasureRef", diag_source_ref(get_string(settings, kMeasureRefKey), sources));
+    obs_data_release(settings);
+
+    t += diag_line("DiagPluginLatency", format_ms(m->pluginLatency.load() * 1000.0 / m->sampleRate));
+    t += diag_line("DiagManualDelay", format_ms(m->manualDelayMs.load()));
+    std::string group;
+    {
+        std::lock_guard<std::mutex> lock(g_groupMutex);
+        group = m->syncGroup;
+    }
+    t += diag_line("DiagSyncGroup", group.empty() ? std::string(obs_module_text("SidechainNone"))
+                                                  : groups.of(group, "DiagGroup") + " (+"
+                                                        + format_ms(m->groupExtraSamples.load() * 1000.0 / m->sampleRate)
+                                                        + ")");
+    {
+        std::lock_guard<std::mutex> lock(m->presetMutex);
+        std::string used;
+        for (int i = 0; i < kNumPresets; ++i)
+            if (m->presets[i].used)
+                used += (used.empty() ? "" : ", ") + std::to_string(i + 1);
+        t += diag_line("DiagPreset", std::to_string(m->presetIndex + 1));
+        t += diag_line("DiagPresetsUsed", used);
+    }
+    t += std::string("\n") + obs_module_text("DiagPlugins") + "\n\n";
+    if (m->chain && m->chainReady->load())
+        t += vst3host::diagnosticsChain(*m->chain);
+    else
+        t += std::string(obs_module_text("DiagChainLoading")) + "\n";
+    return t;
+}
+
+// UI スレッドで呼ぶ
+std::string diagnostics_text(FilterData* f)
+{
+    std::string t = std::string("# ") + obs_module_text("DiagTitle") + "\n\n";
+    t += std::string(obs_module_text("DiagIntro")) + "\n";
+    t += "https://github.com/beautyplanets/madoi-totempole\n\n";
+    t += std::string("## ") + obs_module_text("DiagSymptom") + "\n\n" + obs_module_text("DiagSymptomHint") + "\n\n";
+
+    t += std::string("## ") + obs_module_text("DiagEnvironment") + "\n\n";
+    char now[32] = "";
+    const std::time_t clock = std::time(nullptr);
+    if (const std::tm* local = std::localtime(&clock))
+        std::strftime(now, sizeof(now), "%Y-%m-%d %H:%M", local);
+    t += diag_line("DiagWritten", now);
+    t += vst3host::diagnosticsEnvironment();
+    t += diag_line("DiagObs", obs_get_version_string());
+    t += diag_line("DiagLanguage", obs_get_locale());
+    t += diag_line("DiagAudio", std::to_string((int)f->sampleRate) + " Hz, " + std::to_string(f->channels) + " ch");
+
+    // このフィルタを先頭に、ほかのソースに付けたものも載せる(同期グループやサイドチェーンは相手も見ないと分からない)。
+    // 破棄の途中のものは参照が取れないので飛ばす
+    std::vector<std::pair<FilterData*, obs_source_t*>> members;
+    {
+        std::lock_guard<std::mutex> lock(g_groupMutex);
+        for (FilterData* m : g_members)
+            if (obs_source_t* ref = obs_source_get_ref(m->context))
+                members.insert(m == f ? members.begin() : members.end(), { m, ref });
+    }
+    Aliases sources, groups;
+    int number = 0;
+    for (auto& [m, ref] : members)
+    {
+        t += std::string("\n## ") + obs_module_text("DiagChain") + " " + std::to_string(++number);
+        if (m == f)
+            t += std::string(" ") + obs_module_text("DiagThisFilter");
+        t += "\n\n" + diag_filter(m, sources, groups);
+        obs_source_release(ref);
+    }
+
+    t += std::string("\n## ") + obs_module_text("DiagScan") + "\n\n" + vst3host::diagnosticsScan();
+    return t;
+}
+
+void export_diagnostics(FilterData* f)
+{
+    const char* title = obs_module_text("DiagExport");
+    char name[64] = "";
+    const std::time_t clock = std::time(nullptr);
+    if (const std::tm* local = std::localtime(&clock))
+        std::strftime(name, sizeof(name), "MadoiTotemPole-diagnostics-%Y%m%d-%H%M.txt", local);
+    const std::string path = proplayout::askSavePath(title, obs_module_text("DiagFileKind"), name, "*.txt");
+    if (path.empty())
+        return;
+    const std::string text = diagnostics_text(f);
+    if (os_quick_write_utf8_file(path.c_str(), text.c_str(), text.size(), false))
+        proplayout::showInfo(title, obs_module_text("DiagExportDone"));
+    else
+        proplayout::showWarning(title, obs_module_text("PresetExportFailed"));
+}
+
 // プロパティ画面を作り直す。押されたボタンの処理から抜けた後に行う(その場で作り直すとボタンごと消えるため)
 void reload_properties_after_click(FilterData* f)
 {
@@ -1281,6 +1443,13 @@ bool preset_import_clicked(obs_properties_t*, obs_property_t*, void* data)
     return false;
 }
 
+bool diagnostics_clicked(obs_properties_t*, obs_property_t*, void* data)
+{
+    if (auto* f = static_cast<FilterData*>(data))
+        run_with_dialog(f, export_diagnostics);
+    return false;
+}
+
 bool apply_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     auto* f = static_cast<FilterData*>(data);
@@ -1409,6 +1578,9 @@ obs_properties_t* filter_properties(void* data)
         obs_property_t* im = obs_properties_add_button2(props, "preset_import", obs_module_text("PresetImport"),
                                                         preset_import_clicked, f);
         obs_property_set_long_description(im, obs_module_text("PresetImportTip"));
+        obs_property_t* dg = obs_properties_add_button2(props, "diagnostics", obs_module_text("DiagExport"),
+                                                        diagnostics_clicked, f);
+        obs_property_set_long_description(dg, obs_module_text("DiagExportTip"));
     }
     obs_properties_add_button2(props, "refresh", obs_module_text("Refresh"), refresh_clicked, f);
     return props;

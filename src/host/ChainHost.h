@@ -77,6 +77,7 @@ public:
 
     void showWindow(const juce::String& title);
     juce::String describe() const;
+    juce::String describeForDiagnostics() const; // 診断情報に載せる、プラグインごとの詳しい一覧
 
     void setChangedCallback(std::function<void()> cb) { changedCallback = std::move(cb); }
 

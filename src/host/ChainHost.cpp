@@ -3,6 +3,7 @@
 // ChainHost.cpp
 #include "ChainHost.h"
 #include "ChainWindow.h"
+#include "Diagnostics.h"
 #include "HostLog.h"
 #include "PluginCatalog.h"
 #include "HostText.h"
@@ -15,6 +16,7 @@ struct ChainHost::Slot
 {
     juce::PluginDescription desc;
     std::unique_ptr<juce::AudioPluginInstance> instance; // 読み込み失敗時は nullptr
+    juce::String loadError;           // 読み込めなかった理由(診断情報に載せる)
     juce::MemoryBlock pendingState;   // instance が無いとき、保存されていた状態をそのまま保持する
     std::atomic<bool> bypassed { false };
     int numChannels = 0;              // 作業バッファで使うチャンネル数 = max(メイン入力, 出力)
@@ -428,6 +430,50 @@ juce::String ChainHost::describe() const
     return lines.joinIntoString("\n");
 }
 
+juce::String ChainHost::describeForDiagnostics() const
+{
+    juce::String out;
+    const auto known = PluginCatalog::exists() ? PluginCatalog::get().getAvailableTypes()
+                                               : juce::Array<juce::PluginDescription>();
+    for (int i = 0; i < (int)slots.size(); ++i)
+    {
+        const auto& s = *slots[(size_t)i];
+        const auto info = getSlotInfo(i);
+        out << juce::String(i + 1) << ". " << info.name << " " << s.desc.version << " (" << info.manufacturer << ")\n";
+
+        juce::StringArray state;
+        state.add(text(info.missing ? "DiagNotLoaded" : info.bypassed ? "DiagBypassed" : "DiagRunning"));
+        if (!info.missing)
+        {
+            state.add(text("DiagLatency", juce::String(info.latencySamples),
+                           juce::String(info.latencySamples * 1000.0 / sampleRate, 1)));
+            state.add(text("DiagChannels", juce::String(s.mainInChannels), juce::String(s.outChannels)));
+            if (info.sidechainChannels > 0)
+                state.add(text("DiagSidechainOn"));
+        }
+        out << "   - " << state.joinIntoString(" / ") << "\n";
+        out << "   - " << withoutPersonalInfo(s.desc.fileOrIdentifier) << " / ID "
+            << juce::String::toHexString(s.desc.uniqueId) << "\n";
+        if (!info.missing)
+            continue;
+
+        // 読み込めない理由の手がかり
+        if (s.loadError.isNotEmpty())
+            out << "   - " << text("DiagLoadError") << ": " << withoutPersonalInfo(s.loadError) << "\n";
+        bool listed = false;
+        for (auto& d : known)
+            listed = listed || d.uniqueId == s.desc.uniqueId;
+        const auto yesNo = [](bool b) { return text(b ? "DiagYes" : "DiagNo"); };
+        out << "   - "
+            << text("DiagMissingHints", yesNo(juce::File::createFileWithoutCheckingPath(s.desc.fileOrIdentifier).exists()),
+                    yesNo(listed),
+                    yesNo(PluginCatalog::exists()
+                          && PluginCatalog::get().getScanGuard().isIgnored(s.desc.fileOrIdentifier)))
+            << "\n";
+    }
+    return out.isEmpty() ? text("ChainNoPlugins") + "\n" : out;
+}
+
 //==============================================================================
 // 保存形式:
 // <OBS_VST3_CHAIN version="1">
@@ -523,6 +569,7 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
                     continue;
                 if (slot->instance == nullptr)
                 {
+                    slot->loadError = err;
                     DBG("MadoiTotemPole: failed to load " << desc.name << ": " << err);
                 }
 

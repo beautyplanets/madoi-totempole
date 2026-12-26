@@ -40,6 +40,9 @@
   <PropertyGroup>
     <TargetName>MadoiTotemPole</TargetName>
     <ObsLibDir>$(RepoRoot)build\obs-lib\</ObsLibDir>
+    <!-- 版の番号はインストーラーのスクリプトに書いてあるものを使う(make-installer.ps1 の -Version があればそちら) -->
+    <MadoiIssText Condition="'$(MadoiAppVersion)'==''">$([System.IO.File]::ReadAllText('$(RepoRoot)installer\MadoiTotemPole.iss'))</MadoiIssText>
+    <MadoiAppVersion Condition="'$(MadoiAppVersion)'==''">$([System.Text.RegularExpressions.Regex]::Match($(MadoiIssText), '(?&lt;=#define AppVersion .)[0-9.]+'))</MadoiAppVersion>
     <!-- F5 で OBS を起動してデバッグ(ビルド後に DEPLOY_DIR へコピーされたものが読み込まれる) -->
     <LocalDebuggerCommand>$(OBS_DIR)\bin\64bit\obs64.exe</LocalDebuggerCommand>
     <LocalDebuggerWorkingDirectory>$(OBS_DIR)\bin\64bit\</LocalDebuggerWorkingDirectory>
@@ -90,6 +93,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClCompile Include="..\src\host\ChainHost.cpp" />
     <ClCompile Include="..\src\host\ChainWindow.cpp" />
     <ClCompile Include="..\src\host\WinModule.cpp" />
+    <!-- 診断情報に書く版の番号を渡す -->
+    <ClCompile Include="..\src\host\Diagnostics.cpp">
+      <PreprocessorDefinitions>MADOI_APP_VERSION=$(MadoiAppVersion);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\src\host\ScanGuard.cpp" />
     <ClCompile Include="..\src\host\RenamedPlugins.cpp" />
     <ClCompile Include="..\src\host\ScanCache.cpp" />
@@ -106,6 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\ScanCache.h" />
     <ClInclude Include="..\src\host\PluginPicker.h" />
     <ClInclude Include="..\src\host\HostLog.h" />
+    <ClInclude Include="..\src\host\Diagnostics.h" />
     <ClInclude Include="..\src\host\HostText.h" />
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />

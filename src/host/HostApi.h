@@ -80,4 +80,12 @@ std::string describeChain(ChainHost& chain);
 // メッセージスレッドで呼ばれるコールバック
 void setChainChangedCallback(ChainHost& chain, std::function<void()> cb);
 
+// ---------------------------------------------------------------------------
+// 診断情報(AI などに渡す文章)。個人情報と絶対パスは入らない。メッセージスレッドから呼ぶ
+// ---------------------------------------------------------------------------
+
+std::string diagnosticsEnvironment();              // 版と PC
+std::string diagnosticsScan();                     // プラグイン一覧・無視リスト・スキャンのログ
+std::string diagnosticsChain(ChainHost& chain);    // チェーンの構成(つまみの値は入らない)
+
 } // namespace vst3host
