@@ -412,7 +412,9 @@ private:
         {
             const auto info = host.getSlotInfo(i);
             juce::String name = juce::String(i + 1) + ". " + info.name;
-            if (info.missing)
+            if (info.stopped)
+                name << " " << text("ChainStopped");
+            else if (info.missing)
                 name << " " << text("ChainMissing");
             else if (info.bypassed)
                 name << " " << text("ChainBypassed");

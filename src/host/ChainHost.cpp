@@ -3,6 +3,7 @@
 // ChainHost.cpp
 #include "ChainHost.h"
 #include "ChainWindow.h"
+#include "CrashGuard.h"
 #include "Diagnostics.h"
 #include "HostLog.h"
 #include "PluginCatalog.h"
@@ -18,7 +19,11 @@ struct ChainHost::Slot
     juce::PluginDescription desc;
     std::unique_ptr<juce::AudioPluginInstance> instance; // 読み込み失敗時は nullptr
     juce::String loadError;           // 読み込めなかった理由(診断情報に載せる)
-    juce::MemoryBlock pendingState;   // instance が無いとき、保存されていた状態をそのまま保持する
+    juce::MemoryBlock pendingState;   // 最後に分かっている状態。instance が無いときは、これをそのまま保存する
+    int crashId = -1;                 // 落ちたときの記録に使う番号(CrashGuard)
+    bool stopped = false;             // 落ちたので読み込んでいない
+    std::atomic<bool> crashed { false }; // 音声スレッドで落ちた。立ったら、もう instance には触らない
+    TrappedFault fault;               // crashed を立てる前に書く
     std::atomic<bool> bypassed { false };
     int numChannels = 0;              // 作業バッファで使うチャンネル数 = max(メイン入力, 出力)
     int mainInChannels = 0;           // メイン入力のチャンネル数
@@ -115,7 +120,8 @@ void configureBuses(juce::AudioPluginInstance& p, int obsChannels, bool useSidec
 //==============================================================================
 ChainHost::ChainHost(double sr, int numObsChannels)
     : sampleRate(sr),
-      obsChannels(juce::jlimit(1, maxChannels, numObsChannels))
+      obsChannels(juce::jlimit(1, maxChannels, numObsChannels)),
+      chainId(crashguard::acquireChain())
 {
     scratch.setSize(maxChannels, maxBlockSize);
     scratch.clear();
@@ -132,6 +138,7 @@ ChainHost::~ChainHost()
     detached = true;
     window.reset();
     tuneWindow.reset();
+    detachCrashed();
 
     std::vector<std::unique_ptr<Slot>> old;
     {
@@ -140,10 +147,30 @@ ChainHost::~ChainHost()
     }
     for (auto& s : old)
         destroySlot(std::move(s));
+    crashguard::releaseChain(chainId);
 }
 
 //==============================================================================
 // 音声スレッド
+bool ChainHost::processSlot(Slot& slot, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiBuffer, int chain) noexcept
+{
+    struct Context
+    {
+        juce::AudioPluginInstance& instance;
+        juce::AudioBuffer<float>& buffer;
+        juce::MidiBuffer& midi;
+    } context { *slot.instance, buffer, midiBuffer };
+
+    const crashguard::ScopedCall mark(slot.crashId, crashguard::Op::process, chain);
+    if (runTrapped([](void* p) {
+            auto& c = *static_cast<Context*>(p);
+            c.instance.processBlock(c.buffer, c.midi);
+        }, &context, slot.fault))
+        return true;
+    slot.crashed.store(true, std::memory_order_release);
+    return false;
+}
+
 void ChainHost::process(float* const* planes, int numChannels, int numFrames,
                         const float* const* side, int numSideChannels) noexcept
 {
@@ -195,7 +222,8 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
         // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
         int latency = 0;
         for (auto& slot : slots)
-            if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed))
+            if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed)
+                && !slot->crashed.load(std::memory_order_relaxed))
                 latency += slot->instance->getLatencySamples();
         reportedLatency.store(latency, std::memory_order_relaxed);
     }
@@ -218,9 +246,16 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
             juce::FloatVectorOperations::clear(work[c], numFrames);
     }
 
+    // 落ちたら、そのプラグインだけ止めて先へ進む(切り離しは collectCrashed で)。
+    // 音が途中まで書き換わっているので、この回(最長約 21ms)は無音にする
+    auto silence = [&] {
+        for (int c = 0; c < workCh; ++c)
+            juce::FloatVectorOperations::clear(work[c], numFrames);
+    };
+
     for (auto& slot : slots)
     {
-        if (slot->instance == nullptr)
+        if (slot->instance == nullptr || slot->crashed.load(std::memory_order_relaxed))
             continue;
         // バイパス中も、通っている音をメーターに出す(入力と出力は同じ振れになる)
         const MeterScope meters(*slot, work, numFrames, sampleRate, now);
@@ -233,7 +268,8 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
         {
             // 作業バッファを参照するだけの AudioBuffer(確保は発生しない)
             juce::AudioBuffer<float> view(work, slot->numChannels, numFrames);
-            slot->instance->processBlock(view, midi);
+            if (!processSlot(*slot, view, midi, chainId))
+                silence();
             continue;
         }
 
@@ -252,7 +288,11 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
         for (int c = 0; c < total; ++c)
             ptrs[c] = (c < mainIn) ? work[c] : (c < mainIn + sc ? sideWork[c - mainIn] : work[c]);
         juce::AudioBuffer<float> view(ptrs, total, numFrames);
-        slot->instance->processBlock(view, midi);
+        if (!processSlot(*slot, view, midi, chainId))
+        {
+            silence();
+            continue;
+        }
         // 出力がサイドチェーンの位置に重なった分(メイン入力より出力が多いとき)を作業バッファへ戻す
         for (int c = mainIn; c < slot->outChannels; ++c)
             if (ptrs[c] != work[c])
@@ -271,12 +311,13 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
 {
     auto slot = std::make_unique<Slot>();
     slot->desc = desc;
+    // 読み込めなくても、保存されていた状態は捨てずに持っておく(再インストール後に復帰できる)
+    if (state != nullptr)
+        slot->pendingState = *state;
 
     if (!PluginCatalog::exists())
     {
         errorMessage = "plugin catalog is not initialised";
-        if (state != nullptr)
-            slot->pendingState = *state;
         return slot;
     }
 
@@ -284,16 +325,21 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
     if (followRenamedPlugin(slot->desc, known) || followMovedPlugin(slot->desc, known))
         hostLog(desc.name + " -> " + slot->desc.name + "  (" + slot->desc.fileOrIdentifier + ")");
 
+    if (crashguard::isStopped(slot->desc)) // 前に落ちたもの。読み込まない
+    {
+        errorMessage = text("ChainStopped");
+        slot->stopped = true;
+        return slot;
+    }
+    slot->crashId = crashguard::registerPlugin(slot->desc);
+    const crashguard::ScopedCall mark(slot->crashId, crashguard::Op::load, chainId);
+
     auto instance = PluginCatalog::get().getFormatManager()
                         .createPluginInstance(slot->desc, sampleRate, maxBlockSize, errorMessage);
 
     if (instance == nullptr)
-    {
-        // 読み込めなくても、保存されていた状態は捨てずに持っておく(再インストール後に復帰できる)
-        if (state != nullptr)
-            slot->pendingState = *state;
         return slot;
-    }
+    crashguard::rememberModule(slot->crashId, *instance);
 
     if (state != nullptr && state->getSize() > 0)
         instance->setStateInformation(state->getData(), (int)state->getSize());
@@ -305,8 +351,6 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
         errorMessage = text("ChainBadChannels", juce::String(slot->numChannels));
         slot->instance->releaseResources();
         slot->instance.reset();
-        if (state != nullptr)
-            slot->pendingState = *state;
         return slot;
     }
     return slot;
@@ -333,6 +377,7 @@ void ChainHost::setSidechainEnabled(bool enabled)
 {
     if (sidechainEnabled == enabled)
         return;
+    collectCrashed();
     sidechainEnabled = enabled;
 
     // 読み込み済みのプラグインを組み直す。サイドチェーン入力を持つものだけでよい
@@ -341,6 +386,7 @@ void ChainHost::setSidechainEnabled(bool enabled)
         auto& s = *slots[i];
         if (s.instance == nullptr || s.instance->getBusCount(true) < 2)
             continue;
+        const crashguard::ScopedCall mark(s.crashId, crashguard::Op::load, chainId);
         const juce::ScopedLock sl(processLock); // 組み直しの間、音声スレッドはこのチェーンを素通しにする
         s.instance->releaseResources();
         prepareSlot(s);
@@ -354,6 +400,7 @@ void ChainHost::destroySlot(std::unique_ptr<Slot> slot)
 {
     if (slot == nullptr)
         return;
+    const crashguard::ScopedCall mark(slot->crashId, crashguard::Op::release, chainId);
     slot->editor.reset();
     if (slot->instance != nullptr)
         slot->instance->releaseResources();
@@ -370,8 +417,73 @@ void ChainHost::recalcActiveChannels()
 }
 
 //==============================================================================
+bool ChainHost::detachIfCrashed(Slot& s)
+{
+    if (!s.crashed.load(std::memory_order_acquire) || s.instance == nullptr)
+        return false;
+    // 落ちたプラグインは、ロックを持ったまま、メモリを壊したままかもしれない。片付けを頼むと固まる・また落ちる
+    // おそれがあるので、二度と呼ばず、わざと残しておく(メモリは OBS を閉じると戻る)
+    if (s.editor != nullptr)
+    {
+        s.editor->setVisible(false);
+        s.editor.release();
+    }
+    {
+        const juce::ScopedLock sl(processLock);
+        s.instance.release();
+        recalcActiveChannels();
+    }
+    s.stopped = true;
+    crashguard::stoppedWhileRunning(s.desc, s.crashId, chainId, s.fault);
+    return true;
+}
+
+bool ChainHost::detachCrashed()
+{
+    bool any = false;
+    for (auto& s : slots)
+        any = detachIfCrashed(*s) || any;
+    return any;
+}
+
+void ChainHost::collectCrashed()
+{
+    if (detachCrashed())
+        notifyChanged();
+}
+
+bool ChainHost::reloadStopped(int index, juce::String& errorMessage)
+{
+    collectCrashed();
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()) || !slots[(size_t)index]->stopped)
+        return false;
+
+    auto& old = *slots[(size_t)index];
+    crashguard::allow(old.desc);
+    auto slot = createSlot(old.desc, &old.pendingState, errorMessage);
+    const bool ok = slot->instance != nullptr;
+    slot->bypassed = old.bypassed.load();
+    {
+        const juce::ScopedLock sl(processLock);
+        slots[(size_t)index].swap(slot);
+        recalcActiveChannels();
+    }
+    notifyChanged();
+    return ok;
+}
+
+void ChainHost::updateChainNames()
+{
+    juce::StringArray names;
+    for (auto& s : slots)
+        names.add(s->desc.name + (s->stopped ? " (stopped)" : s->bypassed.load() ? " (bypassed)" : ""));
+    crashguard::describeChain(chainId, names.joinIntoString(" > "));
+}
+
+//==============================================================================
 bool ChainHost::addPlugin(const juce::PluginDescription& desc, juce::String& errorMessage)
 {
+    crashguard::allow(desc); // 自分で選んで追加したのだから、前に落ちたものでも読み込む
     auto slot = createSlot(desc, nullptr, errorMessage);
     if (slot == nullptr || slot->instance == nullptr)
         return false;
@@ -390,6 +502,7 @@ void ChainHost::removeSlot(int index)
     if (!juce::isPositiveAndBelow(index, (int)slots.size()))
         return;
 
+    collectCrashed();
     slots[(size_t)index]->editor.reset();
 
     std::unique_ptr<Slot> removed;
@@ -439,6 +552,7 @@ void ChainHost::openEditor(int index)
     if (!juce::isPositiveAndBelow(index, (int)slots.size()))
         return;
 
+    collectCrashed();
     auto& s = *slots[(size_t)index];
     if (s.instance == nullptr)
         return;
@@ -450,6 +564,7 @@ void ChainHost::openEditor(int index)
         return;
     }
 
+    const crashguard::ScopedCall mark(s.crashId, crashguard::Op::editor, chainId);
     juce::AudioProcessorEditor* ed = nullptr;
     if (s.instance->hasEditor())
         ed = s.instance->createEditorAndMakeActive();
@@ -458,7 +573,11 @@ void ChainHost::openEditor(int index)
 
     Slot* sp = &s;
     s.editor = std::make_unique<PluginEditorWindow>(s.desc.name, ed, [this, sp] {
-        sp->editor.reset();
+        collectCrashed();
+        {
+            const crashguard::ScopedCall closing(sp->crashId, crashguard::Op::editor, chainId);
+            sp->editor.reset();
+        }
         notifyChanged(); // パラメータを触った可能性があるので状態を保存し直す
     });
 
@@ -478,6 +597,7 @@ ChainHost::SlotInfo ChainHost::getSlotInfo(int index) const
     info.manufacturer = s.desc.manufacturerName;
     info.bypassed = s.bypassed.load();
     info.missing = (s.instance == nullptr);
+    info.stopped = s.stopped;
     info.editorOpen = (s.editor != nullptr);
     info.latencySamples = (s.instance != nullptr) ? s.instance->getLatencySamples() : 0;
     info.sidechainChannels = s.sideChannels;
@@ -505,7 +625,9 @@ juce::String ChainHost::describe() const
         juce::String line = juce::String(i + 1) + ". " + info.name;
         if (info.manufacturer.isNotEmpty())
             line << " (" << info.manufacturer << ")";
-        if (info.missing)
+        if (info.stopped)
+            line << " " << text("ChainStopped");
+        else if (info.missing)
             line << " " << text("ChainMissing");
         else if (info.bypassed)
             line << " " << text("ChainBypassed");
@@ -525,10 +647,15 @@ juce::String ChainHost::describeForDiagnostics() const
     {
         const auto& s = *slots[(size_t)i];
         const auto info = getSlotInfo(i);
-        out << juce::String(i + 1) << ". " << info.name << " " << s.desc.version << " (" << info.manufacturer << ")\n";
+        out << juce::String(i + 1) << ". " << info.name;
+        if (s.desc.version.isNotEmpty())
+            out << " " << s.desc.version;
+        if (info.manufacturer.isNotEmpty())
+            out << " (" << info.manufacturer << ")";
+        out << "\n";
 
         juce::StringArray state;
-        state.add(text(info.missing ? "DiagNotLoaded" : info.bypassed ? "DiagBypassed" : "DiagRunning"));
+        state.add(text(info.stopped ? "DiagStopped" : info.missing ? "DiagNotLoaded" : info.bypassed ? "DiagBypassed" : "DiagRunning"));
         if (!info.missing)
         {
             state.add(text("DiagLatency", juce::String(info.latencySamples),
@@ -571,6 +698,18 @@ juce::String ChainHost::describeForDiagnostics() const
 //   <SLOT bypass="0" state="(MemoryBlock の base64)"><PLUGIN .../></SLOT>
 //   ...
 // </OBS_VST3_CHAIN>
+juce::MemoryBlock ChainHost::stateOf(Slot& slot, int chain)
+{
+    if (slot.instance != nullptr && !slot.crashed.load(std::memory_order_acquire))
+    {
+        const crashguard::ScopedCall mark(slot.crashId, crashguard::Op::state, chain);
+        juce::MemoryBlock mb;
+        slot.instance->getStateInformation(mb);
+        slot.pendingState = mb; // 落ちたときは、最後に取り出せたこの状態を保存する
+    }
+    return slot.pendingState;
+}
+
 juce::String ChainHost::saveState()
 {
     juce::XmlElement root("OBS_VST3_CHAIN");
@@ -581,12 +720,7 @@ juce::String ChainHost::saveState()
         auto* e = root.createNewChildElement("SLOT");
         e->setAttribute("bypass", s->bypassed.load());
 
-        juce::MemoryBlock mb;
-        if (s->instance != nullptr)
-            s->instance->getStateInformation(mb);
-        else
-            mb = s->pendingState;
-        e->setAttribute("state", mb.toBase64Encoding());
+        e->setAttribute("state", stateOf(*s, chainId).toBase64Encoding());
 
         if (auto d = s->desc.createXml())
             e->addChildElement(d.release());
@@ -623,6 +757,7 @@ juce::String ChainHost::getCachedState() const
 
 void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
 {
+    detachCrashed(); // 前のチェーンはこの後で片付ける。落ちたものは、その前に切り離しておく
     {
         const juce::ScopedLock sl(cacheLock);
         cachedState = xmlText;
@@ -641,6 +776,13 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
         }
         else
         {
+            // 読み込みの途中で落ちたときにも、並びが記録に残るようにする
+            juce::StringArray names;
+            for (auto* e : root->getChildWithTagNameIterator("SLOT"))
+                if (auto* pd = e->getChildByName("PLUGIN"))
+                    names.add(pd->getStringAttribute("name"));
+            crashguard::describeChain(chainId, names.joinIntoString(" > "));
+
             for (auto* e : root->getChildWithTagNameIterator("SLOT"))
             {
                 auto* pd = e->getChildByName("PLUGIN");
@@ -679,6 +821,7 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
         slots.swap(loaded);
         recalcActiveChannels();
     }
+    updateChainNames();
     for (auto& s : loaded) // 前のチェーン。ロックの外で破棄
         destroySlot(std::move(s));
 
@@ -746,6 +889,7 @@ void ChainHost::showWindow(const juce::String& title)
 
 void ChainHost::notifyChanged()
 {
+    updateChainNames();
     saveState(); // キャッシュ更新
 
     if (onListChanged)

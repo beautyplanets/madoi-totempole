@@ -42,6 +42,7 @@ public:
         juce::String manufacturer;
         bool bypassed = false;
         bool missing = false;   // 読み込めなかった(アンインストール等)。状態だけ保持している
+        bool stopped = false;   // 落ちたので止めてある(missing も true になる)
         bool editorOpen = false;
         int latencySamples = 0;
         int sidechainChannels = 0; // サイドチェーン入力を使っていればそのチャンネル数
@@ -75,6 +76,10 @@ public:
     void moveSlot(int from, int to);
     void setBypassed(int index, bool shouldBypass);
     void openEditor(int index);
+    // 落ちて止めたプラグインを、もう一度読み込む。元の設定に戻る
+    bool reloadStopped(int index, juce::String& errorMessage);
+    // 音声スレッドで落ちたプラグインがあれば、チェーンから切り離す。定期的に呼ぶ
+    void collectCrashed();
 
     // サイドチェーン入力を持つプラグインの、その入力を有効 / 無効にする(読み込み済みのものも組み直す)
     void setSidechainEnabled(bool enabled);
@@ -136,9 +141,18 @@ private:
     void recalcActiveChannels();   // processLock を取った状態で呼ぶ
     void prepareSlot(Slot& slot);  // バスの構成を決めて prepareToPlay(processLock の外で、音声に使う前に)
     void notifyChanged();
+    // 音声スレッド。スロット 1 つの音の処理。中で落ちたら受け止めて crashed を立て、false を返す(buffer の中身は当てにならない)。
+    // instance があり、crashed が立っていないものだけに使う
+    static bool processSlot(Slot& slot, juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiBuffer, int chainId) noexcept;
+    // メッセージスレッド。落ちていれば instance を切り離して true。スロットを破棄する前にも必ず通す
+    bool detachIfCrashed(Slot& slot);
+    bool detachCrashed();          // slots 全部に対して。切り離したものがあれば true
+    static juce::MemoryBlock stateOf(Slot& slot, int chainId);
+    void updateChainNames();       // 落ちたときの記録に残す、今の並び
 
     const double sampleRate;
     const int obsChannels;
+    const int chainId;                           // 落ちたときの記録に使う番号(CrashGuard)
 
     juce::CriticalSection processLock;
     std::vector<std::unique_ptr<Slot>> slots;   // 書き換えはメッセージスレッドのみ(processLock 内)
