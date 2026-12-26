@@ -7,8 +7,10 @@
 #include "HostText.h"
 #include "ChainHost.h"
 #include "MissingPlugins.h"
+#include "CrashGuard.h"
 #include "PluginCatalog.h"
 
+#include <algorithm>
 #include <mutex>
 #include <vector>
 
@@ -39,6 +41,43 @@ void flushGraveyard()
     }
     local.clear(); // ここで ~ChainHost が走る
 }
+
+// 動いているチェーン(落ちたプラグインを見て回るため)
+std::mutex g_chainsMutex;
+std::vector<std::weak_ptr<ChainHost>> g_chains;
+
+// 0.5 秒ごとに、落ちたプラグインをチェーンから切り離す。起動してしばらくしたら、前回落ちて止めたものを画面で知らせる
+class CrashWatch : private juce::Timer
+{
+public:
+    CrashWatch() { startTimer(500); }
+
+private:
+    void timerCallback() override
+    {
+        std::vector<std::shared_ptr<ChainHost>> chains;
+        {
+            std::lock_guard<std::mutex> lock(g_chainsMutex);
+            g_chains.erase(std::remove_if(g_chains.begin(), g_chains.end(), [](auto& w) { return w.expired(); }),
+                           g_chains.end());
+            for (auto& w : g_chains)
+                if (auto c = w.lock())
+                    chains.push_back(std::move(c));
+        }
+        for (auto& c : chains)
+            c->collectCrashed();
+
+        // 知らせるのは起動時だけ。配信中に落ちたときは、画面に映り込まないように窓を出さない
+        if (ticks < announceTick && ++ticks == announceTick)
+            if (const auto names = crashguard::takeUnannounced(); !names.isEmpty())
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, text("CrashNoticeTitle"),
+                                                       text("CrashNotice", names.joinIntoString("\n")));
+    }
+
+    static constexpr int announceTick = 6; // 約 3 秒後
+    int ticks = 0;
+};
+std::unique_ptr<CrashWatch> g_crashWatch;
 
 // 旧名(obs-vst3-host)のときの設定を引き継ぐ。新しいフォルダに設定がまだ無いときだけ写し、元のファイルは残す
 void importOldConfig(const juce::File& dir)
@@ -175,6 +214,8 @@ bool initialise(const std::string& configDirUtf8)
     const juce::File configDir(juce::String::fromUTF8(configDirUtf8.c_str()));
     importOldConfig(configDir);
     PluginCatalog::create(configDir);
+    crashguard::start(configDir);
+    g_crashWatch = std::make_unique<CrashWatch>();
 
     g_initialised = true;
     return true;
@@ -185,8 +226,10 @@ void shutdown()
     if (!g_initialised)
         return;
 
+    g_crashWatch.reset();
     flushGraveyard();
     PluginCatalog::destroy();
+    crashguard::stop();
     juce::LocalisedStrings::setCurrentMappings(nullptr);
     juce::shutdownJuce_GUI();
     g_initialised = false;
@@ -224,7 +267,10 @@ void showPluginScanner()
 //==============================================================================
 std::shared_ptr<ChainHost> createChain(double sampleRate, int numChannels)
 {
-    return std::make_shared<ChainHost>(sampleRate, numChannels);
+    auto chain = std::make_shared<ChainHost>(sampleRate, numChannels);
+    std::lock_guard<std::mutex> lock(g_chainsMutex);
+    g_chains.push_back(chain);
+    return chain;
 }
 
 void releaseChain(std::shared_ptr<ChainHost> chain)
