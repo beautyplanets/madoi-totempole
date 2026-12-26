@@ -53,6 +53,16 @@ jobs:
           $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $env:INPUT_VERSION }
           .\tools\make-installer.ps1 -Version $v -MSBuildArgs "/p:OBS_DIR=$PWD\external\obs-bin"
 
+      # わざと落ちるプラグインで、OBS が動き続けること・次の起動で復旧することを確かめる(OBS なしで、src/host だけを動かす)
+      - name: Test crash recovery
+        shell: pwsh
+        run: |
+          msbuild tests\CrashTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /v:minimal /nologo
+          if ($LASTEXITCODE) { throw 'build failed' }
+          $bin = "$PWD\build\bin\x64\Release"
+          & "$bin\CrashTests.exe" "$bin\CrashPlugin.vst3" "$env:RUNNER_TEMP\crash-tests"
+          if ($LASTEXITCODE) { throw 'crash recovery tests failed' }
+
       # できたインストーラーを実際に入れて、中身・読み込み・アンインストールを確かめる
       - name: Test installer
         shell: pwsh
