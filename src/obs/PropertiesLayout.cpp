@@ -242,26 +242,36 @@ void arrangeLater(Texts texts)
     });
 }
 
-std::string askSavePath(const std::string& title, const std::string& fileName)
+static QString jsonFilter(const std::string& fileKind)
+{
+    return QString::fromStdString(fileKind) + QStringLiteral(" (*.json)");
+}
+
+std::string askSavePath(const std::string& title, const std::string& fileKind, const std::string& fileName)
 {
     return QFileDialog::getSaveFileName(QApplication::activeWindow(), QString::fromStdString(title),
                                         QDir::home().filePath(QString::fromStdString(fileName)),
-                                        QStringLiteral("JSON (*.json)"))
+                                        jsonFilter(fileKind))
         .toStdString();
 }
 
-std::string askOpenPath(const std::string& title)
+std::string askOpenPath(const std::string& title, const std::string& fileKind)
 {
     return QFileDialog::getOpenFileName(QApplication::activeWindow(), QString::fromStdString(title), QDir::homePath(),
-                                        QStringLiteral("JSON (*.json)"))
+                                        jsonFilter(fileKind))
         .toStdString();
 }
 
-bool askYesNo(const std::string& title, const std::string& text)
+bool askYesNo(const std::string& title, const std::string& text, const std::string& yes, const std::string& no)
 {
-    return QMessageBox::question(QApplication::activeWindow(), QString::fromStdString(title),
-                                 QString::fromStdString(text), QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
-           == QMessageBox::Yes;
+    QMessageBox box(QMessageBox::Question, QString::fromStdString(title), QString::fromStdString(text),
+                    QMessageBox::NoButton, QApplication::activeWindow());
+    auto* yesButton = box.addButton(QString::fromStdString(yes), QMessageBox::YesRole);
+    auto* noButton = box.addButton(QString::fromStdString(no), QMessageBox::NoRole);
+    box.setDefaultButton(noButton);
+    box.setEscapeButton(noButton);
+    box.exec();
+    return box.clickedButton() == yesButton;
 }
 
 void showWarning(const std::string& title, const std::string& text)

@@ -32,9 +32,11 @@ void arrangeLater(Texts texts);
 void runLater(std::function<void()> fn);
 
 // ---- 画面を出すもの。UI スレッドで呼ぶ。文字列はすべて UTF-8 ----
-std::string askSavePath(const std::string& title, const std::string& fileName); // やめたら空
-std::string askOpenPath(const std::string& title);                              // やめたら空
-bool askYesNo(const std::string& title, const std::string& text);
+// Qt の標準のボタンは OBS の中では英語のままなので、ボタンの文字も渡す。
+// fileKind は、ファイル選択の「ファイルの種類」に出す名前
+std::string askSavePath(const std::string& title, const std::string& fileKind, const std::string& fileName); // やめたら空
+std::string askOpenPath(const std::string& title, const std::string& fileKind);                              // やめたら空
+bool askYesNo(const std::string& title, const std::string& text, const std::string& yes, const std::string& no);
 void showWarning(const std::string& title, const std::string& text);
 
 } // namespace proplayout

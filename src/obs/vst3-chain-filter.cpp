@@ -807,7 +807,8 @@ void export_presets(FilterData* f)
 {
     if (!can_switch(f))
         return;
-    const std::string path = proplayout::askSavePath(obs_module_text("PresetExport"), "MadoiTotemPole-settings.json");
+    const std::string path = proplayout::askSavePath(obs_module_text("PresetExport"), obs_module_text("PresetFileKind"),
+                                                     "MadoiTotemPole-settings.json");
     if (path.empty() || !can_switch(f))
         return;
 
@@ -841,7 +842,7 @@ void import_presets(FilterData* f)
     if (!can_switch(f))
         return;
     const char* title = obs_module_text("PresetImport");
-    const std::string path = proplayout::askOpenPath(title);
+    const std::string path = proplayout::askOpenPath(title, obs_module_text("PresetFileKind"));
     if (path.empty())
         return;
 
@@ -859,7 +860,9 @@ void import_presets(FilterData* f)
         proplayout::showWarning(title, obs_module_text("PresetImportFailed"));
         return;
     }
-    if (!proplayout::askYesNo(title, obs_module_text("PresetImportConfirm")) || !can_switch(f))
+    if (!proplayout::askYesNo(title, obs_module_text("PresetImportConfirm"), obs_module_text("PresetImportYes"),
+                              obs_module_text("PresetImportNo"))
+        || !can_switch(f))
         return;
 
     {
