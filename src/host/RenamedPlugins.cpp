@@ -1,4 +1,6 @@
-﻿// RenamedPlugins.cpp
+﻿// Copyright (c) 2026 Madoi Mihoshi
+// GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
+// RenamedPlugins.cpp
 #include "RenamedPlugins.h"
 
 namespace vst3host {

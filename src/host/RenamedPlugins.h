@@ -1,4 +1,6 @@
-﻿// RenamedPlugins.h
+﻿// Copyright (c) 2026 Madoi Mihoshi
+// GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
+// RenamedPlugins.h
 // ファイル名が変わった VST3 プラグインの追跡(JUCE 側)
 #pragma once
 #include "JuceIncludes.h"
