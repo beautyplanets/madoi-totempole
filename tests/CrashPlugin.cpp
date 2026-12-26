@@ -164,7 +164,7 @@ public:
     {
         if (d.numSamples <= 0 || d.numInputs < 1 || d.numOutputs < 1)
             return kResultOk;
-        if (++blocks == 20)
+        if (++blocks >= 20)
         {
             if (wants("process"))
                 crashNow();

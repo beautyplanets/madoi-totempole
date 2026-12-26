@@ -46,6 +46,7 @@
     <ClInclude Include="..\src\obs\OutputSync.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\PropertiesLayout.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\host\ChainSwitch.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\ChainTail.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\obs\RemoteControl.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\UpdateCheck.h"><Filter>obs</Filter></ClInclude>
   </ItemGroup>
