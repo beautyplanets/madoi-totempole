@@ -3,7 +3,7 @@
 ; MadoiTotemPole のインストーラー(Inno Setup 6.7 以降)
 ; 普段は tools\make-installer.cmd から呼ぶ。直接コンパイルする場合は、先に Release|x64 をビルドしておく。
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\MadoiTotemPole"
