@@ -248,6 +248,7 @@ void notThePlugin(const Runner& r)
 
 void whileReleased(const Runner& r)
 {
+    check(r.run("expect-running") == 0, "make the chain");
     r.crashes("release");
     check(r.run("expect-running") == 0 && r.log().contains("being released"), "nothing changed");
 }
