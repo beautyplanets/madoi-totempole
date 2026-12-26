@@ -7,7 +7,7 @@
 // 切り替えの瞬間から、入力を 20ms で新しいチェーンへ移す。前のチェーンには、その後は無音を入れて動かし続け、
 // 出てくる音(= 余韻)を新しいチェーンの出力に足す。新しいチェーンの音は遅れない。
 // その間は前のチェーンの分だけ負荷が増えるので、次のどれかで終える:
-//   - 出力が 2 秒続けて無音になった(ディレイの繰り返しの間で切らないように、少し待つ)
+//   - 出力が 2.5 秒続けて無音になった(間隔の長いディレイの、繰り返しの間で切らないように待つ)
 //   - 6 秒たった(後半の 3 秒で小さくしていく。ノイズを出し続けるプラグインなどのため)
 //   - 処理が間に合わなくなりそう(負荷が続けて高い)なので、20ms で止める
 #pragma once
@@ -24,7 +24,7 @@ public:
     static constexpr double fadeSeconds = 0.02;
     static constexpr double holdSeconds = 3.0;     // ここまではそのまま
     static constexpr double releaseSeconds = 3.0;  // その後、これだけかけて消す
-    static constexpr double silenceSeconds = 2.0;
+    static constexpr double silenceSeconds = 2.5;
     static constexpr float silenceLevel = 1.0e-4f; // -80dB
     static constexpr double maxLoad = 0.5;         // 1 ブロックの持ち時間に対する処理時間
     static constexpr int maxLoadBlocks = 3;
