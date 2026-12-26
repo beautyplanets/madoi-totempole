@@ -17,6 +17,13 @@ flowchart LR
 
 > **English:** A free OBS Studio audio filter that runs a chain of 64-bit VST3 plug-ins on any audio source. Windows x64, OBS Studio 33.0 or later. The UI is in Japanese and English.
 > Install it from [Releases](https://github.com/beautyplanets/madoi-totempole/releases), then add **MadoiTotemPole** from *Filters* of an audio source, scan your plug-ins, and add them to the chain.
+> You are welcome to modify and redistribute the software under the license. The author does not take feature requests or provide individual support. If you run into trouble, try asking an AI assistant with this README and the source code.
+
+## ご利用にあたって
+
+- ソースコードを公開しています。改造や再配布は、ライセンスの範囲で自由に行っていただけます。
+- 機能の追加や新しいプラグインの制作は、作者のペースで続けていきます。個別のご要望への対応は行っておりません。あらかじめご了承ください。
+- 個別のサポートは行っておりません。お困りのときは、この README やソースコードを AI アシスタントに読み込ませて相談していただくと、解決の手がかりが得られます。
 
 ## できること
 
