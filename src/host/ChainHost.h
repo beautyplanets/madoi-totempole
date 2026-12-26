@@ -144,8 +144,14 @@ private:
     int countChannels(const std::vector<std::unique_ptr<Slot>>& list) const;
     void recalcActiveChannels();   // processLock を取った状態で呼ぶ
     bool isAudioRunning() const noexcept;
-    void swapChain(std::vector<std::unique_ptr<Slot>> next); // 前のチェーンは、余韻が終わってから破棄する
-    void collectTail(bool force);  // 余韻が終わっていたら(force なら終わっていなくても)前のチェーンを破棄する
+    static int latencyOf(const std::vector<std::unique_ptr<Slot>>& list) noexcept;
+    // 今のチェーンを next と替える。前のチェーンは、余韻が終わってから parkChain へ。
+    // oldState は前のチェーンの状態(saveState の文字列)
+    void swapChain(std::vector<std::unique_ptr<Slot>> next, const juce::String& oldState);
+    void finishTail();             // 余韻を早めに終わらせて片付ける
+    void collectTail(bool force);  // 余韻が終わっていたら(force なら終わっていなくても)前のチェーンを片付ける
+    void parkChain(std::vector<std::unique_ptr<Slot>> list, const juce::String& state);
+    bool takeParked(const juce::String& state, std::vector<std::unique_ptr<Slot>>& list);
     void prepareSlot(Slot& slot);  // バスの構成を決めて prepareToPlay(processLock の外で、音声に使う前に)
     void notifyChanged();
     // 音声スレッド。スロット 1 つの音の処理。中で落ちたら受け止めて crashed を立て、false を返す(buffer の中身は当てにならない)。
@@ -175,10 +181,20 @@ private:
     // 切り替える前のチェーン(ChainTail.h)。音声スレッドが触るのは chainTail.isActive() の間だけ
     std::vector<std::unique_ptr<Slot>> tailSlots;
     int tailChannels = 0;
+    juce::String tailState;
     juce::AudioBuffer<float> tailScratch;       // 前のチェーンの入力と出力
     ChainTail chainTail;
     juce::TimedCallback tailTimer { [this] { collectTail(false); } };
     std::atomic<juce::uint32> lastProcessTime { 0 };
+
+    // 切り替えで離れたチェーン。戻ったときに読み込み直さなくて済むように、止めて取っておく(古い順。メッセージスレッドのみ)
+    struct Parked
+    {
+        juce::String state;
+        std::vector<std::unique_ptr<Slot>> slots;
+    };
+    static constexpr size_t maxParked = 7; // プリセットは 8 つなので、今のもの以外の全部
+    std::vector<Parked> parked;
 
     mutable juce::CriticalSection cacheLock;
     juce::String cachedState;

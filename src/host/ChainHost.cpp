@@ -142,6 +142,10 @@ ChainHost::~ChainHost()
     window.reset();
     tuneWindow.reset();
     collectTail(true);
+    for (auto& p : parked)
+        for (auto& s : p.slots)
+            destroySlot(std::move(s));
+    parked.clear();
     detachCrashed();
 
     std::vector<std::unique_ptr<Slot>> old;
@@ -206,12 +210,9 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
         {
             // 出力タイミングの調整(同期グループ)用に、今のレイテンシを公開する。
             // プラグインがパラメータでレイテンシを変えることもあるので毎回数え直す(int を読むだけ)
-            int latency = 0;
-            for (auto& slot : slots)
-                if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed)
-                    && !slot->crashed.load(std::memory_order_relaxed))
-                    latency += slot->instance->getLatencySamples();
-            reportedLatency.store(latency, std::memory_order_relaxed);
+            // 切り替えの途中で、まだ前のチェーンの音が出ている間は、そちらのレイテンシ
+            const bool oldIsHeard = withTail && !chainTail.hasSwitched();
+            reportedLatency.store(latencyOf(oldIsHeard ? tailSlots : slots), std::memory_order_relaxed);
 
             const float* const* sideIn = sideCh > 0 ? sideBlock : nullptr;
             const auto begin = juce::Time::getHighResolutionTicks();
@@ -233,7 +234,7 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
             loudness.pushBefore(dry, chainSwitch.getNumChannels(), n);
             loudness.pushAfter(block, chainSwitch.getNumChannels(), n);
         }
-        if (withTail) // 余韻は音量差の測定に入れない
+        if (withTail) // 前のチェーンの音は音量差の測定に入れない
             chainTail.addOutput(block, tail, obsCh, n, tailLoad);
         loudness.apply(dry, chainSwitch.getNumChannels(), n, matchActive.load(std::memory_order_relaxed));
 
@@ -449,13 +450,28 @@ bool ChainHost::isAudioRunning() const noexcept
     return last != 0 && juce::Time::getMillisecondCounter() - last < 500;
 }
 
-void ChainHost::swapChain(std::vector<std::unique_ptr<Slot>> next)
+int ChainHost::latencyOf(const std::vector<std::unique_ptr<Slot>>& list) noexcept
 {
-    // 残すのは直前のチェーンだけ。続けて切り替えたときは、その前の余韻が消える(20ms)のを待つ
+    int latency = 0;
+    for (auto& slot : list)
+        if (slot->instance != nullptr && !slot->bypassed.load(std::memory_order_relaxed)
+            && !slot->crashed.load(std::memory_order_relaxed))
+            latency += slot->instance->getLatencySamples();
+    return latency;
+}
+
+void ChainHost::finishTail()
+{
+    // 交代の途中なら、それが済むまで待つ(レイテンシ + 0.1 秒ほど)。余韻だけなら 20ms で消える
     chainTail.stop();
-    for (int i = 0; i < 20 && chainTail.isActive() && isAudioRunning(); ++i)
+    for (int i = 0; i < 400 && chainTail.isActive() && isAudioRunning(); ++i)
         juce::Thread::sleep(5);
     collectTail(true);
+}
+
+void ChainHost::swapChain(std::vector<std::unique_ptr<Slot>> next, const juce::String& oldState)
+{
+    finishTail(); // 重ねて鳴らすのは直前のチェーンだけ
 
     // 音が流れていないときは余韻も無い(後で流れ始めたときに、古い余韻が出ないように残さない)
     const bool keepTail = isAudioRunning();
@@ -467,16 +483,55 @@ void ChainHost::swapChain(std::vector<std::unique_ptr<Slot>> next)
         {
             tailSlots.swap(next);
             tailChannels = countChannels(tailSlots);
-            chainTail.start();
+            chainTail.start(latencyOf(tailSlots), latencyOf(slots));
         }
     }
     if (keepTail)
+    {
+        tailState = oldState;
         tailTimer.startTimer(200);
-    for (auto& s : next) // ロックの外で破棄
+    }
+    else
+        parkChain(std::move(next), oldState);
+}
+
+void ChainHost::parkChain(std::vector<std::unique_ptr<Slot>> list, const juce::String& state)
+{
+    bool complete = !list.empty();
+    for (auto& s : list)
     {
         detachIfCrashed(*s);
-        destroySlot(std::move(s));
+        complete = complete && s->instance != nullptr; // 欠けているものは、次に読み込み直す(入れ直されているかもしれない)
     }
+    if (complete)
+    {
+        parked.push_back({ state, std::move(list) });
+        if (parked.size() <= maxParked)
+            return;
+        list = std::move(parked.front().slots);
+        parked.erase(parked.begin());
+    }
+    for (auto& s : list)
+        destroySlot(std::move(s));
+}
+
+bool ChainHost::takeParked(const juce::String& state, std::vector<std::unique_ptr<Slot>>& list)
+{
+    for (auto it = parked.begin(); it != parked.end(); ++it)
+        if (it->state == state)
+        {
+            list = std::move(it->slots);
+            parked.erase(it);
+            for (auto& s : list)
+            {
+                // 前に鳴らした音の残りを消し、サイドチェーンの有無も今に合わせる
+                const crashguard::ScopedCall mark(s->crashId, crashguard::Op::load, chainId);
+                s->instance->releaseResources();
+                prepareSlot(*s);
+            }
+            return true;
+        }
+    return false;
 }
 
 void ChainHost::collectTail(bool force)
@@ -499,11 +554,7 @@ void ChainHost::collectTail(bool force)
         chainTail.reset();
         old.swap(tailSlots);
     }
-    for (auto& s : old)
-    {
-        detachIfCrashed(*s);
-        destroySlot(std::move(s));
-    }
+    parkChain(std::move(old), tailState);
 }
 
 //==============================================================================
@@ -848,18 +899,18 @@ juce::String ChainHost::getCachedState() const
 void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
 {
     detachCrashed(); // 前のチェーンはこの後で片付ける。落ちたものは、その前に切り離しておく
+    finishTail();    // 続けて切り替えたとき。戻る先が、まだ余韻を鳴らしているチェーンかもしれない
+    const auto oldState = saveState();
     {
         const juce::ScopedLock sl(cacheLock);
         cachedState = xmlText;
     }
 
-    chainTail.stop(); // 続けて切り替えたとき: その前の余韻は、読み込みの間に消しておく
-
     // 先に新しいチェーンを全部読み込む。その間、音声スレッドは今のチェーンで処理を続ける
     // (先に空にすると、読み込みが終わるまで加工なしの音が流れてしまう)
     sidechainEnabled = useSidechain; // createSlot が見る
     std::vector<std::unique_ptr<Slot>> loaded;
-    if (xmlText.trim().isNotEmpty())
+    if (xmlText.trim().isNotEmpty() && !takeParked(xmlText, loaded))
     {
         auto root = juce::parseXML(xmlText);
         if (root == nullptr || !root->hasTagName("OBS_VST3_CHAIN"))
@@ -908,7 +959,7 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
     for (auto& s : slots)
         s->editor.reset();
 
-    swapChain(std::move(loaded));
+    swapChain(std::move(loaded), oldState);
     updateChainNames();
 
     if (onListChanged)
