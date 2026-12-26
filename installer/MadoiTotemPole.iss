@@ -21,7 +21,7 @@ AppPublisher=Madoi Mihoshi
 AppPublisherURL={#AppUrl}
 AppCopyright=Copyright (c) 2026 Madoi Mihoshi
 AppComments=VST3プラグインホスト for OBS Studio
-AppSupportURL={#AppUrl}/issues
+AppSupportURL={#AppUrl}
 VersionInfoVersion={#AppVersion}
 DefaultDirName={commonappdata}\obs-studio\plugins\MadoiTotemPole
 ; 置き場所は OBS が決めているので、フォルダ選択の代わりに「通常版 / ポータブル版」のページを出す
