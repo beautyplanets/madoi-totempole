@@ -81,8 +81,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
   <ItemGroup>
     <ClCompile Include="..\src\obs\plugin-main.cpp" />
     <ClCompile Include="..\src\obs\vst3-chain-filter.cpp" />
-    <!-- Qt のヘッダを使うのはこのファイルだけ(Qt が要求するオプションも、ここだけに付ける) -->
+    <!-- Qt のヘッダを使うのは次の 2 つだけ(Qt が要求するオプションも、ここだけに付ける) -->
     <ClCompile Include="..\src\obs\PropertiesLayout.cpp">
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\src\obs\PresetDialogs.cpp">
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
       <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -106,6 +112,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     </ClCompile>
     <ClCompile Include="..\src\host\ScanGuard.cpp" />
     <ClCompile Include="..\src\host\RenamedPlugins.cpp" />
+    <ClCompile Include="..\src\host\MissingPlugins.cpp" />
     <ClCompile Include="..\src\host\ScanCache.cpp" />
     <ClCompile Include="..\src\host\PluginPicker.cpp" />
   </ItemGroup>
@@ -121,6 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\LevelMeter.h" />
     <ClInclude Include="..\src\host\ScanGuard.h" />
     <ClInclude Include="..\src\host\RenamedPlugins.h" />
+    <ClInclude Include="..\src\host\MissingPlugins.h" />
     <ClInclude Include="..\src\host\ScanCache.h" />
     <ClInclude Include="..\src\host\PluginPicker.h" />
     <ClInclude Include="..\src\host\HostLog.h" />
@@ -129,6 +137,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
+    <ClInclude Include="..\src\obs\PresetDialogs.h" />
     <ClInclude Include="..\src\obs\RemoteControl.h" />
     <ClInclude Include="..\src\host\ChainSwitch.h" />
     <ClInclude Include="..\src\host\ChainTail.h" />

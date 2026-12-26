@@ -17,4 +17,7 @@ bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::
 // 置き場所の違う PC の設定や、書き出したファイル(パスはファイル名だけ)を読み込めるようにするため
 bool followMovedPlugin(juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known);
 
+// desc のファイルがあるか、上の 2 つの方法で見つけられるか
+bool canFindPlugin(const juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known);
+
 } // namespace vst3host

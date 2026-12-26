@@ -80,4 +80,10 @@ bool followRenamedPlugin(juce::PluginDescription& desc, const juce::Array<juce::
     return false;
 }
 
+bool canFindPlugin(const juce::PluginDescription& desc, const juce::Array<juce::PluginDescription>& known)
+{
+    auto found = desc;
+    return existsAt(desc.fileOrIdentifier) || followRenamedPlugin(found, known) || followMovedPlugin(found, known);
+}
+
 } // namespace vst3host

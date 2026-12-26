@@ -7,6 +7,7 @@
 #include "HostLog.h"
 #include "HostText.h"
 #include "ChainHost.h"
+#include "MissingPlugins.h"
 #include "CrashGuard.h"
 #include "PluginCatalog.h"
 
@@ -340,6 +341,30 @@ std::string cachedChainState(ChainHost& chain)
 std::string chainStateWithoutPaths(const std::string& stateUtf8)
 {
     return ChainHost::withoutPaths(juce::String::fromUTF8(stateUtf8.c_str())).toStdString();
+}
+
+bool isChainState(const std::string& stateUtf8)
+{
+    const auto root = juce::parseXML(juce::String::fromUTF8(stateUtf8.c_str()));
+    return root != nullptr && root->hasTagName("OBS_VST3_CHAIN");
+}
+
+std::vector<MissingPlugin> findMissingPlugins(const std::vector<std::string>& statesUtf8)
+{
+    if (!PluginCatalog::exists())
+        return {};
+    juce::StringArray states;
+    for (auto& s : statesUtf8)
+        states.add(juce::String::fromUTF8(s.c_str()));
+    return findMissing(states, PluginCatalog::get().getAvailableTypes());
+}
+
+std::string replaceMissingPlugins(const std::string& stateUtf8, const std::vector<PluginReplacement>& replacements)
+{
+    if (!PluginCatalog::exists())
+        return stateUtf8;
+    return replaceMissing(juce::String::fromUTF8(stateUtf8.c_str()), replacements,
+                          PluginCatalog::get().getAvailableTypes()).toStdString();
 }
 
 void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain)

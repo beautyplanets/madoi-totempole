@@ -74,6 +74,29 @@ std::string saveChain(ChainHost& chain);                          // メッセ�
 std::string cachedChainState(ChainHost& chain);                   // 任意スレッド(最後に保存した内容)
 // 状態の文字列から、プラグインの絶対パスを消す(ファイル名だけ残す)。任意スレッド
 std::string chainStateWithoutPaths(const std::string& stateUtf8);
+// 状態の文字列として読めるか。任意スレッド
+bool isChainState(const std::string& stateUtf8);
+
+// 状態の中の、この PC に見つからないプラグイン 1 つ(スキャン済みの一覧で探す)
+struct MissingPlugin
+{
+    struct Alternative
+    {
+        std::string id;
+        std::string label;
+    };
+    std::string key;   // PluginReplacement に渡す目印
+    std::string label; // 画面に出す名前
+    std::vector<Alternative> alternatives; // 代わりになりそうな順。無ければ空
+};
+struct PluginReplacement
+{
+    std::string key;           // MissingPlugin::key
+    std::string alternativeId; // Alternative::id
+};
+// どちらもメッセージスレッド。差し替えたプラグインのつまみは初期値になる
+std::vector<MissingPlugin> findMissingPlugins(const std::vector<std::string>& statesUtf8);
+std::string replaceMissingPlugins(const std::string& stateUtf8, const std::vector<PluginReplacement>& replacements);
 // メッセージスレッド。新しいプラグインを読み込み終えるまで、音は今のチェーンのまま流れる。
 // sidechain は、復元後のチェーンでサイドチェーンを使うかどうか(setChainSidechain と同じ)
 void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain);
