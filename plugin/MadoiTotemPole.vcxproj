@@ -137,4 +137,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="MadoiCheckVersion" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(MadoiAppVersion)'==''" Text="版の番号を installer\MadoiTotemPole.iss の AppVersion から読み取れませんでした" />
+    <Message Importance="high" Text="MadoiTotemPole $(MadoiAppVersion)" />
+  </Target>
 </Project>
