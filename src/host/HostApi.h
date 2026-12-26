@@ -20,6 +20,10 @@ class ChainHost; // 実体は ChainHost.h(JUCE側)
 // ログの書き出し先(OBS 側で blog につなぐ)。initialise より前に呼ぶ。任意スレッドから呼ばれる
 void setLogFunction(std::function<void(const std::string& messageUtf8)> fn);
 
+// 画面に出す文字の取り出し口(OBS 側で obs_module_text につなぐ)。key に対応する UTF-8 の文字を返す。
+// initialise より前に呼ぶ。任意スレッドから呼ばれる
+void setTextFunction(std::function<std::string(const char* key)> fn);
+
 // obs_module_load から呼ぶ(OBS の UI スレッド = JUCE のメッセージスレッドになる)。
 // configDirUtf8: プラグイン一覧などを保存するフォルダ(UTF-8)
 bool initialise(const std::string& configDirUtf8);

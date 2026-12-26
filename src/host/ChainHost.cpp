@@ -5,6 +5,7 @@
 #include "ChainWindow.h"
 #include "HostLog.h"
 #include "PluginCatalog.h"
+#include "HostText.h"
 #include "RenamedPlugins.h"
 
 namespace vst3host {
@@ -222,7 +223,7 @@ std::unique_ptr<ChainHost::Slot> ChainHost::createSlot(const juce::PluginDescrip
     prepareSlot(*slot);
     if (slot->numChannels <= 0 || slot->numChannels > maxChannels)
     {
-        errorMessage = U8S("対応していないチャンネル構成です: ") + juce::String(slot->numChannels) + "ch";
+        errorMessage = text("ChainBadChannels", juce::String(slot->numChannels));
         slot->instance->releaseResources();
         slot->instance.reset();
         if (state != nullptr)
@@ -407,7 +408,7 @@ int ChainHost::getTotalLatencySamples() const
 juce::String ChainHost::describe() const
 {
     if (slots.empty())
-        return U8S("(プラグインなし)");
+        return text("ChainNoPlugins");
 
     juce::StringArray lines;
     for (int i = 0; i < (int)slots.size(); ++i)
@@ -417,11 +418,11 @@ juce::String ChainHost::describe() const
         if (info.manufacturer.isNotEmpty())
             line << " (" << info.manufacturer << ")";
         if (info.missing)
-            line << U8S(" [読み込み失敗]");
+            line << " " << text("ChainMissing");
         else if (info.bypassed)
-            line << U8S(" [バイパス]");
+            line << " " << text("ChainBypassed");
         if (info.sidechainChannels > 0)
-            line << U8S(" [サイドチェーン]");
+            line << " " << text("ChainSidechain");
         lines.add(line);
     }
     return lines.joinIntoString("\n");

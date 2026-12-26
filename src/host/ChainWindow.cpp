@@ -3,6 +3,7 @@
 // ChainWindow.cpp
 #include "ChainWindow.h"
 #include "ChainHost.h"
+#include "HostText.h"
 #include "PluginCatalog.h"
 #include "PluginPicker.h"
 
@@ -149,17 +150,17 @@ private:
         g.setColour(textColour);
         g.setFont(juce::FontOptions(15.0f));
 
-        juce::String text = juce::String(row + 1) + ". " + info.name;
+        juce::String line = juce::String(row + 1) + ". " + info.name;
         if (info.manufacturer.isNotEmpty())
-            text << "  -  " << info.manufacturer;
+            line << "  -  " << info.manufacturer;
         if (info.missing)
-            text << U8S("  [読み込み失敗]");
+            line << "  " << text("ChainMissing");
         else if (info.bypassed)
-            text << U8S("  [バイパス]");
+            line << "  " << text("ChainBypassed");
         if (info.editorOpen)
-            text << U8S("  [編集中]");
+            line << "  " << text("ChainEditing");
 
-        g.drawText(text, 6, 0, width - 12, height, juce::Justification::centredLeft, true);
+        g.drawText(line, 6, 0, width - 12, height, juce::Justification::centredLeft, true);
     }
 
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override
@@ -178,9 +179,7 @@ private:
 
         const int lat = host.getTotalLatencySamples();
         const double ms = host.getSampleRate() > 0 ? lat * 1000.0 / host.getSampleRate() : 0.0;
-        statusLabel.setText(U8S("プラグイン数: ") + juce::String(host.getNumSlots())
-                                + U8S("   合計レイテンシ: ") + juce::String(lat) + U8S(" サンプル (")
-                                + juce::String(ms, 1) + " ms)",
+        statusLabel.setText(text("ChainStatus", juce::String(host.getNumSlots()), juce::String(lat), juce::String(ms, 1)),
                             juce::dontSendNotification);
     }
 
@@ -196,8 +195,8 @@ private:
         bypassButton.setEnabled(has);
         editButton.setEnabled(has && !host.getSlotInfo(row).missing);
         if (has)
-            bypassButton.setButtonText(host.getSlotInfo(row).bypassed ? U8S("バイパス解除")
-                                                                      : U8S("バイパス"));
+            bypassButton.setButtonText(host.getSlotInfo(row).bypassed ? text("ChainUnbypass")
+                                                                      : text("ChainBypass"));
     }
 
     void moveSelected(int delta)
@@ -226,7 +225,7 @@ private:
                     return true;
                 }
                 juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                                                       U8S("プラグインを読み込めませんでした"),
+                                                       text("ChainLoadFailed"),
                                                        d.name + "\n" + err);
                 return false;
             });
@@ -236,13 +235,13 @@ private:
 
     ChainHost& host;
     juce::ListBox list;
-    juce::TextButton addButton { U8S("追加...") };
-    juce::TextButton removeButton { U8S("削除") };
-    juce::TextButton upButton { U8S("上へ") };
-    juce::TextButton downButton { U8S("下へ") };
-    juce::TextButton bypassButton { U8S("バイパス") };
-    juce::TextButton editButton { U8S("エディタを開く") };
-    juce::TextButton scanButton { U8S("プラグイン一覧/スキャン") };
+    juce::TextButton addButton { text("ChainAdd") };
+    juce::TextButton removeButton { text("ListRemove") };
+    juce::TextButton upButton { text("ListUp") };
+    juce::TextButton downButton { text("ListDown") };
+    juce::TextButton bypassButton { text("ChainBypass") };
+    juce::TextButton editButton { text("ChainEdit") };
+    juce::TextButton scanButton { text("ChainScan") };
     juce::Label statusLabel;
     std::unique_ptr<PluginPickerWindow> picker;
 

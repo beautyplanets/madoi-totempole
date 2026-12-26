@@ -2,6 +2,7 @@
 // GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
 // PluginCatalog.cpp
 #include "PluginCatalog.h"
+#include "HostText.h"
 #include "RenamedPlugins.h"
 
 #include <set>
@@ -316,9 +317,9 @@ public:
                 break;
 
             const auto path = paths[i];
-            owner.postStatus(U8S("再チェック中 (") + juce::String(i + 1) + "/" + juce::String(paths.size()) + "): "
-                             + juce::File::createFileWithoutCheckingPath(path).getFileName()
-                             + U8S("(最大 ") + juce::String(kRecheckTimeoutMs / 60000) + U8S(" 分待ちます)"));
+            owner.postStatus(text("RecheckProgress", juce::String(i + 1) + "/" + juce::String(paths.size()),
+                                  juce::File::createFileWithoutCheckingPath(path).getFileName(),
+                                  juce::String(kRecheckTimeoutMs / 60000)));
 
             guard.log("RECHECK START  " + path);
             const auto r = runExternalScan(exe, path,
@@ -341,7 +342,7 @@ public:
             });
         }
 
-        owner.postStatus(threadShouldExit() ? U8S("再チェックを中止しました") : U8S("再チェックが終わりました"));
+        owner.postStatus(threadShouldExit() ? text("RecheckCancelled") : text("RecheckDone"));
     }
 
 private:
@@ -400,7 +401,7 @@ public:
         };
 
         if (!catalog.isOutOfProcessScanning())
-            baseStatus = U8S("MadoiTotemPoleScanner.exe が見つからないため、スキャンは OBS 内で行います(再チェックは使えません)");
+            baseStatus = text("ScannerMissing");
 
         refresh();
         startTimer(400);
@@ -459,13 +460,13 @@ private:
         lf.drawTickBox(g, *this, 6.0f, (float)(height - 16) * 0.5f, 16.0f, 16.0f,
                        isChecked(e.path), true, false, false);
 
-        const auto text = lf.findColour(juce::ListBox::textColourId);
-        g.setColour(text);
+        const auto textColour = lf.findColour(juce::ListBox::textColourId);
+        g.setColour(textColour);
         g.setFont(juce::FontOptions(15.0f));
         g.drawText(juce::File::createFileWithoutCheckingPath(e.path).getFileName(),
                    30, 2, width - 36, height / 2, juce::Justification::centredLeft, true);
 
-        g.setColour(text.withAlpha(0.6f));
+        g.setColour(textColour.withAlpha(0.6f));
         g.setFont(juce::FontOptions(12.0f));
         juce::String sub = e.path;
         if (e.reason.isNotEmpty())
@@ -502,7 +503,7 @@ private:
 
         list.updateContent();
         list.repaint();
-        title.setText(U8S("無視リスト(スキャン時に読み込まないプラグイン): ") + juce::String(entries.size()) + U8S(" 件"),
+        title.setText(text("IgnoreTitle", juce::String(entries.size())),
                       juce::dontSendNotification);
         updateButtons();
         updateStatus();
@@ -550,7 +551,7 @@ private:
             return;
         if (catalog.startRecheck(checked))
         {
-            baseStatus = U8S("再チェックを開始しました");
+            baseStatus = text("RecheckStarted");
             updateButtons();
             updateStatus();
         }
@@ -562,7 +563,7 @@ private:
         for (auto& p : checked)
             guard.removeFromIgnoreList(p, "removed by user");
         checked.clear();
-        baseStatus = U8S("リストから外しました。次回のスキャンで読み込みます");
+        baseStatus = text("IgnoreRemoved");
         refresh();
     }
 
@@ -588,12 +589,12 @@ private:
     juce::String baseStatus;
     int dots = 0;
 
-    juce::TextButton recheckButton { U8S("チェックした項目を再チェック") };
-    juce::TextButton cancelButton { U8S("再チェックを中止") };
-    juce::TextButton removeButton { U8S("チェックした項目をリストから外す") };
-    juce::TextButton checkAllButton { U8S("全部チェック / 全部外す") };
-    juce::TextButton openListButton { U8S("無視リストを開く(テキスト)") };
-    juce::TextButton openLogButton { U8S("スキャンログを開く") };
+    juce::TextButton recheckButton { text("IgnoreRecheck") };
+    juce::TextButton cancelButton { text("IgnoreCancel") };
+    juce::TextButton removeButton { text("IgnoreRemove") };
+    juce::TextButton checkAllButton { text("IgnoreCheckAll") };
+    juce::TextButton openListButton { text("IgnoreOpenList") };
+    juce::TextButton openLogButton { text("IgnoreOpenLog") };
     juce::Label status;
 
     JUCE_DECLARE_NON_COPYABLE(IgnoreListPanel)
@@ -611,7 +612,7 @@ public:
 
         addAndMakeVisible(title);
         title.setFont(juce::FontOptions(15.0f, juce::Font::bold));
-        title.setText(format.getName() + U8S(" のスキャン対象フォルダ"),
+        title.setText(text("FoldersTitle", format.getName()),
                       juce::dontSendNotification);
 
         list.setModel(this);
@@ -641,7 +642,7 @@ public:
             catalog.forceFullRescan();
             scan();
         };
-        fullScanButton.setTooltip(U8S("変わっていないプラグインも含めて、すべて読み込み直します(時間がかかります)"));
+        fullScanButton.setTooltip(text("FoldersFullScanTip"));
 
         updateButtons();
     }
@@ -679,7 +680,7 @@ private:
         auto colour = lf.findColour(juce::ListBox::textColourId);
         g.setColour(exists ? colour : colour.withAlpha(0.45f));
         g.setFont(juce::FontOptions(14.0f));
-        g.drawText(raw + (exists ? juce::String() : U8S("  (見つかりません)")),
+        g.drawText(raw + (exists ? juce::String() : "  " + text("FoldersNotFound")),
                    6, 0, width - 12, height, juce::Justification::centredLeft, true);
     }
 
@@ -723,7 +724,7 @@ private:
     {
         auto start = path.getNumPaths() > 0 ? path[path.getNumPaths() - 1]
                                             : juce::File::getSpecialLocation(juce::File::globalApplicationsDirectory);
-        chooser = std::make_unique<juce::FileChooser>(U8S("スキャン対象に追加するフォルダ"), start);
+        chooser = std::make_unique<juce::FileChooser>(text("FoldersChoose"), start);
         juce::Component::SafePointer<ScanFoldersPanel> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                              [safe](const juce::FileChooser& fc) {
@@ -744,8 +745,8 @@ private:
         const auto files = format.searchPathsForPlugins(path, true, false);
         if (files.isEmpty())
         {
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, U8S("スキャン"),
-                                                   U8S("対象フォルダにプラグインが見つかりませんでした。"));
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, text("FoldersScanTitle"),
+                                                   text("FoldersNothing"));
             return;
         }
         catalog.getScanGuard().log("SCAN REQUEST  " + juce::String(files.size()) + " file(s), "
@@ -762,13 +763,13 @@ private:
 
     juce::Label title;
     juce::ListBox list;
-    juce::TextButton addButton { U8S("フォルダを追加...") };
-    juce::TextButton removeButton { U8S("削除") };
-    juce::TextButton upButton { U8S("上へ") };
-    juce::TextButton downButton { U8S("下へ") };
-    juce::TextButton defaultButton { U8S("既定のフォルダに戻す") };
-    juce::TextButton scanButton { U8S("このフォルダ群をスキャン") };
-    juce::TextButton fullScanButton { U8S("全部スキャンし直す") };
+    juce::TextButton addButton { text("FoldersAdd") };
+    juce::TextButton removeButton { text("ListRemove") };
+    juce::TextButton upButton { text("ListUp") };
+    juce::TextButton downButton { text("ListDown") };
+    juce::TextButton defaultButton { text("FoldersDefault") };
+    juce::TextButton scanButton { text("FoldersScan") };
+    juce::TextButton fullScanButton { text("FoldersFullScan") };
 
     JUCE_DECLARE_NON_COPYABLE(ScanFoldersPanel)
 };
@@ -779,7 +780,7 @@ public:
     ScanFoldersPage(PluginCatalog& catalog, std::function<void(juce::AudioPluginFormat&, const juce::StringArray&)> scanFn)
     {
         addAndMakeVisible(note);
-        note.setText(U8S("フォルダの追加・削除はその場で保存されます。スキャンは「このフォルダ群をスキャン」から。"),
+        note.setText(text("FoldersNote"),
                      juce::dontSendNotification);
         note.setJustificationType(juce::Justification::topLeft);
 
@@ -821,7 +822,7 @@ public:
         pluginList = new juce::PluginListComponent(catalog.getFormatManager(), catalog.getKnownList(),
                                                    juce::File(), // JUCE の dead man's pedal は使わない(無視リストで管理する)
                                                    props, false);
-        pluginList->setOptionsButtonText(U8S("その他の操作"));
+        pluginList->setOptionsButtonText(text("ListOptions"));
         // 別プロセススキャンなら OBS 内でプラグインを読み込まないので、バックグラウンドで回してよい
         if (catalog.isOutOfProcessScanning())
             pluginList->setNumberOfThreadsForScanning(1);
@@ -836,9 +837,9 @@ public:
         });
 
         const auto bg = getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
-        tabs.addTab(U8S("プラグイン一覧"), bg, pluginList, true);
-        tabs.addTab(U8S("スキャン対象フォルダ"), bg, folders, true);
-        tabs.addTab(U8S("無視リスト"), bg, new IgnoreListPanel(catalog), true);
+        tabs.addTab(text("TabList"), bg, pluginList, true);
+        tabs.addTab(text("TabFolders"), bg, folders, true);
+        tabs.addTab(text("TabIgnore"), bg, new IgnoreListPanel(catalog), true);
         addAndMakeVisible(tabs);
         setSize(880, 640);
     }
@@ -857,7 +858,7 @@ class PluginCatalog::ScannerWindow : public juce::DocumentWindow
 {
 public:
     explicit ScannerWindow(PluginCatalog& owner)
-        : juce::DocumentWindow(U8S("VST プラグイン一覧 / スキャン"),
+        : juce::DocumentWindow(text("ScannerWindow"),
                                juce::Colours::darkgrey,
                                juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton)
     {
@@ -1122,11 +1123,11 @@ void PluginCatalog::applyRecheckResult(const juce::String& path, bool ok, const 
         scanCache->set(path, ScanCache::signatureOf(path));
         scanCache->saveIfNeeded();
         guard->removeFromIgnoreList(path, "recheck OK");
-        postStatus(U8S("OK: ") + name + U8S(" を無視リストから外し、一覧に登録しました"));
+        postStatus(text("RecheckOk", name));
     }
     else
     {
-        postStatus(U8S("失敗: ") + name + " (" + detail + U8S(")。無視リストに残します"));
+        postStatus(text("RecheckFailed", name, detail));
     }
 }
 

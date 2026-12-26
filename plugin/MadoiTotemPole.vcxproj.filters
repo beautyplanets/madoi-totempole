@@ -30,6 +30,7 @@
     <ClInclude Include="..\src\host\ScanCache.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\PluginPicker.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\HostLog.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\HostText.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\shim\obsconfig.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\OutputSync.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\PropertiesLayout.h"><Filter>obs</Filter></ClInclude>

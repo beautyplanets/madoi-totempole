@@ -2,6 +2,7 @@
 // GNU Affero General Public License v3.0 (AGPL-3.0)。詳細は LICENSE 参照
 // PluginPicker.cpp
 #include "PluginPicker.h"
+#include "HostText.h"
 #include "PluginCatalog.h"
 
 #include <map>
@@ -22,27 +23,27 @@ enum GroupMode { byCategory = 0, byMaker = 1, flat = 2 };
 juce::String categoryLabel(const juce::String& raw)
 {
     static const std::map<juce::String, const char*> table = {
-        { "analyzer", u8"解析・メーター" },        { "analysis", u8"解析・メーター" },
-        { "delay", u8"ディレイ" },                 { "distortion", u8"ディストーション・サチュレーション" },
-        { "dynamics", u8"ダイナミクス" },          { "eq", u8"イコライザー" },
-        { "filter", u8"フィルター" },              { "generator", u8"ジェネレーター" },
-        { "tone generation", u8"ジェネレーター" }, { "mastering", u8"マスタリング" },
-        { "modulation", u8"モジュレーション" },    { "pitch shift", u8"ピッチ" },
-        { "restoration", u8"修復・ノイズ除去" },   { "reverb", u8"リバーブ" },
-        { "spatial", u8"空間・定位" },             { "spacial", u8"空間・定位" },
-        { "surround", u8"サラウンド" },            { "tools", u8"ツール" },
-        { "network", u8"ネットワーク" },           { "up-downmix", u8"アップ/ダウンミックス" },
-        { "vocals", u8"ボーカル" },                { "offline process", u8"オフライン処理" },
-        { "shell", u8"シェル" },
+        { "analyzer", "CategoryAnalyzer" },        { "analysis", "CategoryAnalyzer" },
+        { "delay", "CategoryDelay" },                 { "distortion", "CategoryDistortion" },
+        { "dynamics", "CategoryDynamics" },          { "eq", "CategoryEq" },
+        { "filter", "CategoryFilter" },              { "generator", "CategoryGenerator" },
+        { "tone generation", "CategoryGenerator" }, { "mastering", "CategoryMastering" },
+        { "modulation", "CategoryModulation" },    { "pitch shift", "CategoryPitch" },
+        { "restoration", "CategoryRestoration" },   { "reverb", "CategoryReverb" },
+        { "spatial", "CategorySpatial" },             { "spacial", "CategorySpatial" },
+        { "surround", "CategorySurround" },            { "tools", "CategoryTools" },
+        { "network", "CategoryNetwork" },           { "up-downmix", "CategoryMix" },
+        { "vocals", "CategoryVocals" },                { "offline process", "CategoryOffline" },
+        { "shell", "CategoryShell" },
         // インストゥルメント
-        { "synth", u8"シンセ" },                   { "sampler", u8"サンプラー" },
-        { "drum", u8"ドラム" },                    { "piano", u8"ピアノ" },
-        { "external", u8"外部機器" },
+        { "synth", "CategorySynth" },                   { "sampler", "CategorySampler" },
+        { "drum", "CategoryDrum" },                    { "piano", "CategoryPiano" },
+        { "external", "CategoryExternal" },
     };
 
     auto it = table.find(raw.toLowerCase());
     if (it != table.end())
-        return juce::String::fromUTF8(reinterpret_cast<const char*>(it->second));
+        return text(it->second);
     return raw; // 知らないものはそのまま
 }
 
@@ -66,7 +67,7 @@ juce::StringArray categoriesOf(const juce::PluginDescription& d)
     }
 
     if (result.isEmpty())
-        result.add(U8S("その他"));
+        result.add(text("CategoryOther"));
     return result;
 }
 
@@ -78,7 +79,7 @@ bool isUsable(const juce::PluginDescription& d)
 
 juce::String makerOf(const juce::PluginDescription& d)
 {
-    return d.manufacturerName.isNotEmpty() ? d.manufacturerName : U8S("(メーカー不明)");
+    return d.manufacturerName.isNotEmpty() ? d.manufacturerName : text("MakerUnknown");
 }
 
 } // namespace
@@ -93,7 +94,7 @@ public:
         auto& props = PluginCatalog::get().getProperties();
 
         addAndMakeVisible(searchBox);
-        searchBox.setTextToShowWhenEmpty(U8S("検索(名前・メーカー・種類。スペース区切りで絞り込み)"),
+        searchBox.setTextToShowWhenEmpty(text("PickerSearch"),
                                          juce::Colours::grey);
         searchBox.onTextChange = [this] { rebuild(); };
         searchBox.onReturnKey = [this] { addSelectedOrFirst(); };
@@ -105,9 +106,9 @@ public:
         };
 
         addAndMakeVisible(groupBox);
-        groupBox.addItem(U8S("種類別"), 1 + byCategory);
-        groupBox.addItem(U8S("メーカー別"), 1 + byMaker);
-        groupBox.addItem(U8S("一覧(名前順)"), 1 + flat);
+        groupBox.addItem(text("PickerByCategory"), 1 + byCategory);
+        groupBox.addItem(text("PickerByMaker"), 1 + byMaker);
+        groupBox.addItem(text("PickerFlat"), 1 + flat);
         groupBox.setSelectedId(1 + juce::jlimit(0, 2, props.getIntValue(kKeyGroupMode, byCategory)),
                                juce::dontSendNotification);
         groupBox.onChange = [this] {
@@ -198,13 +199,13 @@ public:
         const auto& d = types.getReference(index);
         if (!isUsable(d))
         {
-            status.setText(U8S("音声入力の無いインストゥルメントは追加できません: ") + d.name, juce::dontSendNotification);
+            status.setText(text("PickerNoInput", d.name), juce::dontSendNotification);
             return;
         }
 
         if (onChosen && onChosen(d))
         {
-            status.setText(U8S("追加しました: ") + d.name, juce::dontSendNotification);
+            status.setText(text("PickerAdded", d.name), juce::dontSendNotification);
             if (closeAfterAddToggle.getToggleState())
                 closeWindow();
         }
@@ -260,17 +261,17 @@ private:
                 g.fillAll(juce::Colour(0xff2d5f8a));
 
             const bool usable = isUsable(*d);
-            const auto text = usable ? juce::Colours::white : juce::Colours::white.withAlpha(0.4f);
+            const auto textColour = usable ? juce::Colours::white : juce::Colours::white.withAlpha(0.4f);
 
             juce::String title = d->name;
             if (!usable)
-                title << U8S("  (音声入力なし)");
+                title << "  " << text("PickerNoInputMark");
 
-            g.setColour(text);
+            g.setColour(textColour);
             g.setFont(juce::FontOptions(15.0f));
             g.drawText(title, 4, 1, width - 8, height / 2, juce::Justification::centredLeft, true);
 
-            g.setColour(text.withAlpha(usable ? 0.6f : 0.3f));
+            g.setColour(textColour.withAlpha(usable ? 0.6f : 0.3f));
             g.setFont(juce::FontOptions(12.0f));
             g.drawText(subText, 4, height / 2, width - 8, height / 2 - 1, juce::Justification::centredLeft, true);
         }
@@ -298,7 +299,7 @@ private:
             return true;
         const auto hay = d.name + " " + d.manufacturerName + " " + d.category + " " + d.fileOrIdentifier + " "
                          + categoriesOf(d).joinIntoString(" ")
-                         + (d.isInstrument ? U8S(" instrument インストゥルメント") : U8S(" effect エフェクト"));
+                         + (d.isInstrument ? " instrument " + text("Instruments") : " effect " + text("Effects"));
         for (auto& t : terms)
             if (!hay.containsIgnoreCase(t))
                 return false;
@@ -313,7 +314,7 @@ private:
         if (mode != byCategory)
             parts.add(categoriesOf(d).joinIntoString(", "));
         if (d.isInstrument)
-            parts.add(U8S("インストゥルメント"));
+            parts.add(text("Instruments"));
         if (d.version.isNotEmpty())
             parts.add("v" + d.version);
         // 同じ名前・メーカーのものが複数あるときは、どれか分かるように場所を出す
@@ -408,12 +409,12 @@ private:
         else
         {
             // インストゥルメントを表示するときは、エフェクトと別枠にする
-            auto* fx = new GroupItem(U8S("エフェクト"), effects.size());
+            auto* fx = new GroupItem(text("Effects"), effects.size());
             root.addSubItem(fx);
             addGrouped(*fx, effects, mode, searching);
             fx->setOpen(true);
 
-            auto* inst = new GroupItem(U8S("インストゥルメント"), instruments.size());
+            auto* inst = new GroupItem(text("Instruments"), instruments.size());
             root.addSubItem(inst);
             addGrouped(*inst, instruments, mode, searching);
             inst->setOpen(searching);
@@ -427,11 +428,11 @@ private:
             if (auto* first = findFirstPluginItem(root))
                 first->setSelected(true, true);
 
-        juce::String s = juce::String(effects.size() + instruments.size()) + U8S(" 件");
+        juce::String s = text("PickerCount", juce::String(effects.size() + instruments.size()));
         if (hiddenInstruments > 0)
-            s << U8S("(ほかにインストゥルメント ") << hiddenInstruments << U8S(" 件は非表示)");
+            s << " " << text("PickerHidden", juce::String(hiddenInstruments));
         if (types.isEmpty())
-            s = U8S("プラグインが未登録です。「プラグイン一覧/スキャン」からスキャンしてください");
+            s = text("PickerEmpty");
         status.setText(s, juce::dontSendNotification);
     }
 
@@ -468,18 +469,18 @@ private:
 
     juce::TextEditor searchBox;
     juce::ComboBox groupBox;
-    juce::ToggleButton instrumentToggle { U8S("インストゥルメントも表示する") };
-    juce::ToggleButton closeAfterAddToggle { U8S("追加したら閉じる") };
+    juce::ToggleButton instrumentToggle { text("PickerShowInstruments") };
+    juce::ToggleButton closeAfterAddToggle { text("PickerCloseAfterAdd") };
     juce::TreeView tree;
     RootItem root;
-    juce::TextButton addButton { U8S("追加") };
-    juce::TextButton closeButton { U8S("閉じる") };
+    juce::TextButton addButton { text("PickerAdd") };
+    juce::TextButton closeButton { text("PickerClose") };
     juce::Label status;
 };
 
 //==============================================================================
 PluginPickerWindow::PluginPickerWindow(std::function<bool(const juce::PluginDescription&)> onChosen)
-    : juce::DocumentWindow(U8S("プラグインを追加"), juce::Colours::darkgrey,
+    : juce::DocumentWindow(text("PickerWindow"), juce::Colours::darkgrey,
                            juce::DocumentWindow::closeButton)
 {
     content = new Content(std::move(onChosen));

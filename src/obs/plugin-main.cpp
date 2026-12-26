@@ -30,6 +30,8 @@ bool obs_module_load(void)
         blog(LOG_INFO, "[MadoiTotemPole] %s", msg.c_str());
     });
 
+    vst3host::setTextFunction([](const char* key) { return std::string(obs_module_text(key)); });
+
     if (!vst3host::initialise(configDir))
     {
         blog(LOG_ERROR, "[MadoiTotemPole] failed to initialise JUCE");

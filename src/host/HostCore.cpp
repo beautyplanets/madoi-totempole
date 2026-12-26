@@ -4,6 +4,7 @@
 // HostApi.h の実装(JUCE側)。JUCE の初期化・終了と、チェーンの安全な破棄を担当する。
 #include "HostApi.h"
 #include "HostLog.h"
+#include "HostText.h"
 #include "ChainHost.h"
 #include "PluginCatalog.h"
 
@@ -21,6 +22,7 @@ bool g_initialised = false;
 
 std::mutex g_logMutex;
 std::function<void(const std::string&)> g_logFunction;
+std::function<std::string(const char*)> g_textFunction; // initialise の後は変えない
 
 // 音声以外のスレッド(OBS の破棄タスク用スレッドなど)で破棄されたチェーンを一時的に置いておき、
 // メッセージスレッドで解放する。VST3 プラグインはメッセージスレッドで破棄するのが安全なため。
@@ -57,6 +59,57 @@ void importOldConfig(const juce::File& dir)
     hostLog("settings imported from " + oldDir.getFullPathName() + " (" + juce::String(copied) + " files)");
 }
 
+// JUCE の部品(一覧の見出し、スキャンの進み具合、確認画面のボタンなど)が出す英語を、言語設定に合わせて置き換える
+void translateJuceTexts()
+{
+    static const struct { const char* english; const char* key; } table[] = {
+        { "Name", "JuceName" },
+        { "Format", "JuceFormat" },
+        { "Category", "JuceCategory" },
+        { "Manufacturer", "JuceManufacturer" },
+        { "Description", "JuceDescription" },
+        { "Deactivated after failing to initialise correctly", "JuceDeactivated" },
+        { "Clear list", "JuceClearList" },
+        { "Remove all XFMTX plug-ins", "JuceRemoveAllXFMTXPlugIns" },
+        { "Remove selected plug-in from list", "JuceRemoveSelectedPlugInFromList" },
+        { "Remove any plug-ins whose files no longer exist", "JuceRemoveMissing" },
+        { "Show folder containing selected plug-in", "JuceShowFolderContainingSelectedPlugIn" },
+        { "Scan for new or updated XFMTX plug-ins", "JuceScanForNewOrUpdatedXFMTXPlugIns" },
+        { "Remove plug-in from list", "JuceRemovePlugInFromList" },
+        { "Show folder containing plug-in", "JuceShowFolderContainingPlugIn" },
+        { "Select folders to scan...", "JuceSelectFoldersToScan" },
+        { "Scan", "JuceScan" },
+        { "Cancel", "JuceCancel" },
+        { "OK", "JuceOK" },
+        { "Yes", "JuceYes" },
+        { "No", "JuceNo" },
+        { "Plugin Scanning", "JuceScanWarnTitle" },
+        { "If you choose to scan folders that contain non-plugin files, then scanning may take a long time, "
+          "and can cause crashes when attempting to load unsuitable files.", "JuceScanWarn" },
+        { "Are you sure you want to scan the folder \"XYZ\"?", "JuceScanWarnAsk" },
+        { "Scanning for plug-ins...", "JuceScanningForPlugIns" },
+        { "Searching for all possible plug-in files...", "JuceSearchingForAllPossiblePlugInFiles" },
+        { "Testing", "JuceTesting" },
+        { "Scan complete", "JuceScanComplete" },
+        { "The following files encountered fatal errors during validation", "JuceScanCrashed" },
+        { "The following files appeared to be plugin files, but failed to load correctly", "JuceScanFailed" },
+        { "Unable to load XXX plug-in file", "JuceUnableToLoadXXXPlugInFile" },
+        { "Cut", "JuceCut" },
+        { "Copy", "JuceCopy" },
+        { "Paste", "JucePaste" },
+        { "Delete", "JuceDelete" },
+        { "Select All", "JuceSelectAll" },
+        { "Undo", "JuceUndo" },
+        { "Redo", "JuceRedo" },
+    };
+    // LocalisedStrings の書式("英語" = "訳")に合わせて " を \" にする
+    auto quoted = [](const juce::String& s) { return "\"" + s.replace("\"", "\\\"") + "\""; };
+    juce::String mappings;
+    for (auto& t : table)
+        mappings << quoted(t.english) << " = " << quoted(text(t.key)) << "\n";
+    juce::LocalisedStrings::setCurrentMappings(new juce::LocalisedStrings(mappings, false));
+}
+
 } // namespace
 
 //==============================================================================
@@ -64,6 +117,30 @@ void setLogFunction(std::function<void(const std::string&)> fn)
 {
     std::lock_guard<std::mutex> lock(g_logMutex);
     g_logFunction = std::move(fn);
+}
+
+void setTextFunction(std::function<std::string(const char*)> fn)
+{
+    g_textFunction = std::move(fn);
+}
+
+juce::String text(const char* key, const juce::String& arg1, const juce::String& arg2, const juce::String& arg3)
+{
+    const juce::String s = g_textFunction ? juce::String::fromUTF8(g_textFunction(key).c_str()) : juce::String(key);
+    // 引数(プラグイン名など)の中の {2} などを置き換えないよう、前から 1 回だけ見る
+    juce::String out;
+    for (int i = 0; i < s.length();)
+    {
+        const auto n = s[i + 1];
+        if (s[i] == '{' && n >= '1' && n <= '3' && s[i + 2] == '}')
+        {
+            out << (n == '1' ? arg1 : n == '2' ? arg2 : arg3);
+            i += 3;
+        }
+        else
+            out << juce::String::charToString(s[i++]);
+    }
+    return out;
 }
 
 void hostLog(const juce::String& message)
@@ -88,6 +165,8 @@ bool initialise(const std::string& configDirUtf8)
     // Qt のイベントループが Win32 メッセージも配送するので、JUCE のメッセージ処理もこのスレッドで回る。
     juce::MessageManager::getInstance()->setCurrentThreadAsMessageThread();
 
+    translateJuceTexts();
+
     const juce::File configDir(juce::String::fromUTF8(configDirUtf8.c_str()));
     importOldConfig(configDir);
     PluginCatalog::create(configDir);
@@ -103,9 +182,11 @@ void shutdown()
 
     flushGraveyard();
     PluginCatalog::destroy();
+    juce::LocalisedStrings::setCurrentMappings(nullptr);
     juce::shutdownJuce_GUI();
     g_initialised = false;
     setLogFunction(nullptr);
+    setTextFunction(nullptr);
 }
 
 bool isMessageThread()

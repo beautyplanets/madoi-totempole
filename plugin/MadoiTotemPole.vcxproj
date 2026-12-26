@@ -106,6 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\ScanCache.h" />
     <ClInclude Include="..\src\host\PluginPicker.h" />
     <ClInclude Include="..\src\host\HostLog.h" />
+    <ClInclude Include="..\src\host\HostText.h" />
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
