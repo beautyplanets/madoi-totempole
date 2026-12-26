@@ -31,11 +31,24 @@ echo deploy: copied to %DIST%
 if /I not "%DEPLOY%"=="true" goto :done
 
 xcopy /Y /E /I /Q "%DIST%" "%DEPLOYDIR%" >nul
-if errorlevel 1 (
-  echo deploy: warning: could not copy to "%DEPLOYDIR%". Is OBS running, or is administrator permission required?
-) else (
-  echo deploy: copied to %DEPLOYDIR%
+if not errorlevel 1 goto :copied
+
+rem A running OBS locks the DLL. Administrator permission does not help in that case.
+tasklist /FI "IMAGENAME eq obs64.exe" 2>nul | find /I "obs64.exe" >nul
+if not errorlevel 1 (
+  echo deploy: warning: OBS is running, so "%DEPLOYDIR%" was not updated. Close OBS and build again.
+  goto :done
 )
+
+rem Files put there by the installer need administrator permission. Ask for it (UAC) and copy everything again.
+echo deploy: asking for administrator permission to update %DEPLOYDIR%
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $p = Start-Process xcopy.exe -ArgumentList '/Y /E /I /Q', ([char]34 + $env:DIST + [char]34), ([char]34 + $env:DEPLOYDIR + [char]34) -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode } catch { exit 1 }"
+if not errorlevel 1 goto :copied
+echo deploy: warning: could not copy to "%DEPLOYDIR%". The DLL and the language files there are still the old ones.
+goto :done
+
+:copied
+echo deploy: copied to %DEPLOYDIR%
 
 :done
 endlocal
