@@ -7,11 +7,13 @@
 
 #include "../host/HostApi.h"
 #include "OutputSync.h"
+#include "PropertiesLayout.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -25,6 +27,13 @@ constexpr const char* kFilterId = "vst3_chain_host_filter";
 constexpr const char* kStateKey = "chain_state";
 constexpr const char* kSideKey = "sidechain_source";
 constexpr const char* kSideNone = "none";
+
+// 設定の切り替え(サイドチェーン・チェーン・出力タイミングを番号ごとに覚える)
+constexpr const char* kPresetsKey = "presets";           // 全部の番号の中身(配列)
+constexpr const char* kPresetIndexKey = "preset_index";  // 使っている番号(0 から)
+constexpr const char* kPresetNameKey = "preset_name";    // 名前の入力欄
+constexpr const char* kPresetButtonPrefix = "preset_button_";
+constexpr int kNumPresets = 8;
 
 // 出力タイミング(2 ラインの同期)
 constexpr const char* kDelayKey = "output_delay_ms";     // 手動の出力ディレイ(ms)
@@ -77,11 +86,32 @@ struct SideRing
     }
 };
 
+// 1 つの番号に覚える内容。使っている番号の中身は実際の設定の方が正で、ほかへ切り替えるときにここへ写す
+struct Preset
+{
+    bool used = false;
+    std::string name;
+    std::string chain; // saveChain の文字列
+    std::string side = kSideNone;
+    double delayMs = 0.0;
+    std::string group;
+    std::string measureRef = kSideNone;
+    bool measureAuto = false;
+};
+
 struct FilterData
 {
     obs_source_t* context = nullptr;
     int channels = 2;
     std::shared_ptr<vst3host::ChainHost> chain;
+    // 保存されていたチェーンの復元が済んだか。済む前に、空のチェーンを保存しないため
+    std::shared_ptr<std::atomic<bool>> chainReady = std::make_shared<std::atomic<bool>>(false);
+
+    // ---- 設定の切り替え ----
+    std::mutex presetMutex;      // presets と presetIndex
+    Preset presets[kNumPresets];
+    int presetIndex = 0;
+    bool switching = false;      // UI スレッドのみ。読み込み中にもう一度押されたとき用
 
     // サイドチェーン(別のソースの音をキーにする)
     //  ソースの音は obs_source_add_audio_capture_callback で受け取り、リングにためて filter_audio で取り出す。
@@ -126,6 +156,7 @@ struct FilterData
     bool lastResultApplied = false;
     bool measureAutoApply = false;
     std::string measureMessage;                // 測定できなかったときの理由
+    int measureGeneration = 0;                 // 取り消した測定の結果を捨てるための番号
 };
 
 // 同期グループ: 同じグループ名のフィルタ同士で、チェーンのレイテンシを揃える
@@ -449,8 +480,12 @@ void finish_recording(FilterData* f)
     measure_detach(f);
 
     FilterData::Track own, ref;
+    int generation = 0;
     {
         std::lock_guard<std::mutex> lock(f->measureMutex);
+        if (f->measureState != FilterData::Measure::Recording) // 直前に取り消された
+            return;
+        generation = f->measureGeneration;
         own = std::move(f->ownTrack);
         ref = std::move(f->refTrack);
         f->ownTrack = {};
@@ -460,7 +495,7 @@ void finish_recording(FilterData* f)
     if (f->measureWorker.joinable())
         f->measureWorker.join();
 
-    f->measureWorker = std::thread([f, own = std::move(own), ref = std::move(ref)]() mutable {
+    f->measureWorker = std::thread([f, generation, own = std::move(own), ref = std::move(ref)]() mutable {
         own.data.resize(own.filled);
         ref.data.resize(ref.filled);
         outsync::OffsetResult r;
@@ -494,6 +529,8 @@ void finish_recording(FilterData* f)
         bool autoApply = false;
         {
             std::lock_guard<std::mutex> lock(f->measureMutex);
+            if (f->measureGeneration != generation) // 解析中に設定が切り替わった
+                return;
             f->lastResult = r;
             f->lastResultRef = f->measureRefName;
             f->measureMessage = message;
@@ -503,16 +540,35 @@ void finish_recording(FilterData* f)
         // 適用と表示の更新は UI スレッドで。フィルタが消えていたら何もしない
         auto weak = std::shared_ptr<obs_weak_source_t>(obs_source_get_weak_source(f->context),
                                                        [](obs_weak_source_t* w) { obs_weak_source_release(w); });
-        vst3host::runOnMessageThread([weak, f, autoApply] {
+        vst3host::runOnMessageThread([weak, f, autoApply, generation] {
             obs_source_t* src = obs_weak_source_get_source(weak.get());
             if (!src)
                 return;
-            if (autoApply)
+            bool current = false;
+            {
+                std::lock_guard<std::mutex> lock(f->measureMutex);
+                current = f->measureGeneration == generation;
+            }
+            if (autoApply && current)
                 apply_last_result(f);
             obs_source_update_properties(src);
             obs_source_release(src);
         });
     });
+}
+
+// 測定を取り消し、前の結果も消す(設定を切り替えると、結果は今の設定に当てはまらなくなる)
+void cancel_measure(FilterData* f)
+{
+    {
+        std::lock_guard<std::mutex> lock(f->measureMutex);
+        ++f->measureGeneration;
+        f->measureState = FilterData::Measure::Idle;
+        f->lastResult = {};
+        f->lastResultApplied = false;
+        f->measureMessage.clear();
+    }
+    measure_detach(f);
 }
 
 std::string format_ms(double ms)
@@ -587,6 +643,148 @@ std::string sync_status_text(FilterData* f)
 }
 
 //------------------------------------------------------------------------------
+// 設定の切り替え
+std::string get_string(obs_data_t* d, const char* key)
+{
+    const char* v = obs_data_get_string(d, key);
+    return v ? v : "";
+}
+
+// 覚えている内容を settings に書く
+void store_presets(FilterData* f, obs_data_t* settings)
+{
+    std::lock_guard<std::mutex> lock(f->presetMutex);
+    obs_data_array_t* array = obs_data_array_create();
+    for (int i = 0; i < kNumPresets; ++i)
+    {
+        const Preset& p = f->presets[i];
+        obs_data_t* d = obs_data_create();
+        obs_data_set_bool(d, "used", p.used);
+        obs_data_set_string(d, "name", p.name.c_str());
+        // 使っている番号の中身は settings の本体の方にあるので、ここには書かない
+        if (p.used && i != f->presetIndex)
+        {
+            obs_data_set_string(d, kStateKey, p.chain.c_str());
+            obs_data_set_string(d, kSideKey, p.side.c_str());
+            obs_data_set_double(d, kDelayKey, p.delayMs);
+            obs_data_set_string(d, kGroupKey, p.group.c_str());
+            obs_data_set_string(d, kMeasureRefKey, p.measureRef.c_str());
+            obs_data_set_bool(d, kMeasureAutoKey, p.measureAuto);
+        }
+        obs_data_array_push_back(array, d);
+        obs_data_release(d);
+    }
+    obs_data_set_array(settings, kPresetsKey, array);
+    obs_data_array_release(array);
+    obs_data_set_int(settings, kPresetIndexKey, f->presetIndex);
+}
+
+void load_presets(FilterData* f, obs_data_t* settings)
+{
+    std::lock_guard<std::mutex> lock(f->presetMutex);
+    if (obs_data_array_t* array = obs_data_get_array(settings, kPresetsKey))
+    {
+        const int n = std::min(kNumPresets, (int)obs_data_array_count(array));
+        for (int i = 0; i < n; ++i)
+        {
+            obs_data_t* d = obs_data_array_item(array, (size_t)i);
+            Preset& p = f->presets[i];
+            p.used = obs_data_get_bool(d, "used");
+            p.name = get_string(d, "name");
+            p.chain = get_string(d, kStateKey);
+            p.side = get_string(d, kSideKey);
+            p.delayMs = obs_data_get_double(d, kDelayKey);
+            p.group = get_string(d, kGroupKey);
+            p.measureRef = get_string(d, kMeasureRefKey);
+            p.measureAuto = obs_data_get_bool(d, kMeasureAutoKey);
+            obs_data_release(d);
+        }
+        obs_data_array_release(array);
+    }
+    f->presetIndex = std::clamp((int)obs_data_get_int(settings, kPresetIndexKey), 0, kNumPresets - 1);
+    f->presets[f->presetIndex].used = true;
+    obs_data_set_string(settings, kPresetNameKey, f->presets[f->presetIndex].name.c_str());
+}
+
+// index 番に切り替える。UI スレッドで呼ぶ。
+// 今の内容は、今の番号に覚えてから離れる。まだ使っていない番号なら、今の内容を写して始める
+void switch_preset(FilterData* f, int index)
+{
+    if (f->switching || !f->chain || !f->chainReady->load() || index < 0 || index >= kNumPresets)
+        return;
+
+    obs_data_t* settings = obs_source_get_settings(f->context);
+    Preset live;
+    live.used = true;
+    live.chain = vst3host::saveChain(*f->chain);
+    live.side = get_string(settings, kSideKey);
+    live.delayMs = obs_data_get_double(settings, kDelayKey);
+    live.group = get_string(settings, kGroupKey);
+    live.measureRef = get_string(settings, kMeasureRefKey);
+    live.measureAuto = obs_data_get_bool(settings, kMeasureAutoKey);
+
+    Preset target;
+    bool wasUsed = false;
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        if (index == f->presetIndex)
+        {
+            obs_data_release(settings);
+            return;
+        }
+        Preset& from = f->presets[f->presetIndex];
+        live.name = from.name;
+        from = live;
+
+        Preset& to = f->presets[index];
+        wasUsed = to.used;
+        if (!wasUsed)
+        {
+            to = live;
+            to.name.clear();
+        }
+        target = to;
+        f->presetIndex = index;
+    }
+
+    f->switching = true;
+    cancel_measure(f);
+    if (wasUsed)
+    {
+        const bool sidechain = !target.side.empty() && target.side != kSideNone;
+        vst3host::restoreChain(*f->chain, target.chain, sidechain);
+    }
+
+    obs_data_t* s = obs_data_create();
+    obs_data_set_string(s, kStateKey, target.chain.c_str());
+    obs_data_set_string(s, kSideKey, target.side.c_str());
+    obs_data_set_double(s, kDelayKey, target.delayMs);
+    obs_data_set_string(s, kGroupKey, target.group.c_str());
+    obs_data_set_string(s, kMeasureRefKey, target.measureRef.c_str());
+    obs_data_set_bool(s, kMeasureAutoKey, target.measureAuto);
+    obs_data_set_string(s, kPresetNameKey, target.name.c_str());
+    obs_source_update(f->context, s); // 設定に書き込み、update を呼ぶ
+    obs_data_release(s);
+
+    store_presets(f, settings);
+    obs_data_release(settings);
+    f->switching = false;
+}
+
+// プロパティ画面を作り直す。押されたボタンの処理から抜けた後に行う(その場で作り直すとボタンごと消えるため)
+void reload_properties_after_click(FilterData* f)
+{
+    auto weak = makeWeak(f->context);
+    proplayout::runLater([weak] {
+        if (obs_source_t* src = obs_weak_source_get_source(weak.get()))
+        {
+            obs_source_update_properties(src);
+            obs_source_release(src);
+        }
+    });
+}
+
+//------------------------------------------------------------------------------
 const char* filter_get_name(void*)
 {
     return obs_module_text("FilterName");
@@ -595,6 +793,14 @@ const char* filter_get_name(void*)
 void filter_update(void* data, obs_data_t* settings)
 {
     auto* f = static_cast<FilterData*>(data);
+
+    // 「既定値」ボタンは settings を全部消す。覚えている設定まで消えないように書き戻す
+    if (!obs_data_has_user_value(settings, kPresetsKey))
+    {
+        store_presets(f, settings);
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        obs_data_set_string(settings, kPresetNameKey, f->presets[f->presetIndex].name.c_str());
+    }
 
     // 出力タイミング
     f->manualDelayMs = std::clamp(obs_data_get_double(settings, kDelayKey), 0.0, kMaxManualDelayMs);
@@ -779,12 +985,18 @@ void* filter_create(obs_data_t* settings, obs_source_t* source)
     std::string state = saved ? saved : "";
     if (!state.empty())
     {
-        vst3host::runOnMessageThread([weakChain, state] {
+        const std::string side = get_string(settings, kSideKey);
+        const bool sidechain = !side.empty() && side != kSideNone;
+        vst3host::runOnMessageThread([weakChain, state, sidechain, ready = f->chainReady] {
             if (auto chain = weakChain.lock())
-                vst3host::restoreChain(*chain, state);
+                vst3host::restoreChain(*chain, state, sidechain);
+            *ready = true;
         });
     }
+    else
+        *f->chainReady = true;
 
+    load_presets(f, settings);
     filter_update(f, settings);
     return f;
 }
@@ -851,6 +1063,9 @@ void filter_save(void* data, obs_data_t* settings)
     auto* f = static_cast<FilterData*>(data);
     if (!f->chain)
         return;
+    store_presets(f, settings);
+    if (!f->chainReady->load())
+        return; // 復元がまだなので、settings にある内容をそのまま残す
 
     // プラグイン内部のパラメータはエディタで随時変わるので、保存のたびに取り直す
     const std::string state = vst3host::isMessageThread() ? vst3host::saveChain(*f->chain)
@@ -861,6 +1076,8 @@ void filter_save(void* data, obs_data_t* settings)
 void filter_defaults(obs_data_t* settings)
 {
     obs_data_set_default_string(settings, kStateKey, "");
+    obs_data_set_default_string(settings, kPresetNameKey, "");
+    obs_data_set_default_int(settings, kPresetIndexKey, 0);
     obs_data_set_default_string(settings, kSideKey, kSideNone);
     obs_data_set_default_double(settings, kDelayKey, 0.0);
     obs_data_set_default_string(settings, kGroupKey, "");
@@ -904,7 +1121,37 @@ bool measure_clicked(obs_properties_t*, obs_property_t*, void* data)
     return false; // 表示は start_measure が更新を頼む
 }
 
-bool apply_clicked(obs_properties_t* props, obs_property_t*, void* data)
+bool preset_clicked(obs_properties_t*, obs_property_t* property, void* data)
+{
+    auto* f = static_cast<FilterData*>(data);
+    if (!f)
+        return false;
+    switch_preset(f, std::atoi(obs_property_name(property) + std::strlen(kPresetButtonPrefix)));
+    reload_properties_after_click(f); // 同じ番号を押したときも、ボタンの表示を戻すために作り直す
+    return false;
+}
+
+bool preset_save_clicked(obs_properties_t*, obs_property_t*, void* data)
+{
+    auto* f = static_cast<FilterData*>(data);
+    if (!f)
+        return false;
+    obs_data_t* settings = obs_source_get_settings(f->context);
+    std::string name = get_string(settings, kPresetNameKey);
+    const auto b = name.find_first_not_of(" \t");
+    name = (b == std::string::npos) ? std::string() : name.substr(b, name.find_last_not_of(" \t") - b + 1);
+    {
+        std::lock_guard<std::mutex> lock(f->presetMutex);
+        f->presets[f->presetIndex].name = name;
+    }
+    obs_data_set_string(settings, kPresetNameKey, name.c_str());
+    store_presets(f, settings);
+    obs_data_release(settings);
+    reload_properties_after_click(f);
+    return false;
+}
+
+bool apply_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     auto* f = static_cast<FilterData*>(data);
     if (!f)
@@ -915,9 +1162,8 @@ bool apply_clicked(obs_properties_t* props, obs_property_t*, void* data)
         if (f->measureState == FilterData::Measure::Done && f->lastResult.ok)
             f->measureMessage = obs_module_text("SyncApplyNeedRef");
     }
-    if (obs_property_t* st = obs_properties_get(props, "sync_status"))
-        obs_property_set_description(st, sync_status_text(f).c_str());
-    return true;
+    reload_properties_after_click(f);
+    return false;
 }
 
 bool scan_clicked(obs_properties_t*, obs_property_t*, void*)
@@ -926,20 +1172,39 @@ bool scan_clicked(obs_properties_t*, obs_property_t*, void*)
     return false;
 }
 
-bool refresh_clicked(obs_properties_t* props, obs_property_t*, void* data)
+bool refresh_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
-    auto* f = static_cast<FilterData*>(data);
-    if (obs_property_t* info = obs_properties_get(props, "chain_info"))
+    if (auto* f = static_cast<FilterData*>(data))
+        reload_properties_after_click(f);
+    return false;
+}
+
+// 設定を切り替えるボタン。OBS の仕組みでは縦にしか並ばないので、画面ができた後に PropertiesLayout が横に並べ直す
+void add_preset_buttons(obs_properties_t* props, FilterData* f)
+{
+    std::lock_guard<std::mutex> lock(f->presetMutex);
+    for (int i = 0; i < kNumPresets; ++i)
     {
-        std::string text = obs_module_text("CurrentChain");
-        text += "\n";
-        text += f && f->chain ? vst3host::describeChain(*f->chain) : std::string();
-        obs_property_set_description(info, text.c_str());
+        const Preset& p = f->presets[i];
+        const std::string number = std::to_string(i + 1);
+        std::string text = (i == f->presetIndex) ? proplayout::kActiveMark + number : number;
+        std::string tip = std::string(obs_module_text("PresetTip")) + "\n" + number;
+        if (!p.used)
+        {
+            text += std::string(" ") + obs_module_text("PresetEmpty");
+            tip += std::string(": ") + obs_module_text("PresetEmptyTip");
+        }
+        else if (!p.name.empty())
+        {
+            text += " ";
+            for (char c : p.name) // & はボタンではショートカットの印になるので重ねる
+                text += (c == '&') ? std::string("&&") : std::string(1, c);
+            tip += ": " + p.name;
+        }
+        obs_property_t* b = obs_properties_add_button2(props, (kPresetButtonPrefix + std::to_string(i)).c_str(),
+                                                       text.c_str(), preset_clicked, f);
+        obs_property_set_long_description(b, tip.c_str());
     }
-    if (obs_property_t* st = obs_properties_get(props, "sync_status"))
-        if (f)
-            obs_property_set_description(st, sync_status_text(f).c_str());
-    return true; // プロパティ画面を再描画
 }
 
 obs_properties_t* filter_properties(void* data)
@@ -947,9 +1212,24 @@ obs_properties_t* filter_properties(void* data)
     auto* f = static_cast<FilterData*>(data);
     obs_properties_t* props = obs_properties_create();
 
+    if (f)
+    {
+        add_preset_buttons(props, f);
+        proplayout::arrangeLater({ obs_module_text("PresetSwitch"), obs_module_text("PresetTip"),
+                                   obs_module_text("PresetEmpty"), obs_module_text("PresetSaveTip") });
+    }
+
     obs_properties_add_button2(props, "open_chain", obs_module_text("OpenChainWindow"),
                                open_chain_clicked, f);
     obs_properties_add_button2(props, "scan", obs_module_text("ScanPlugins"), scan_clicked, f);
+
+    if (f)
+    {
+        obs_properties_add_text(props, kPresetNameKey, obs_module_text("PresetName"), OBS_TEXT_DEFAULT);
+        obs_property_t* b = obs_properties_add_button2(props, "preset_save", obs_module_text("PresetSave"),
+                                                       preset_save_clicked, f);
+        obs_property_set_long_description(b, obs_module_text("PresetSaveTip"));
+    }
 
     obs_property_t* side = obs_properties_add_list(props, kSideKey, obs_module_text("SidechainSource"),
                                                    OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);

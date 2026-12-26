@@ -8,6 +8,7 @@
   <ItemGroup>
     <ClCompile Include="..\src\obs\plugin-main.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\obs\vst3-chain-filter.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\obs\PropertiesLayout.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\PluginCatalog.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
@@ -31,6 +32,7 @@
     <ClInclude Include="..\src\host\HostLog.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\shim\obsconfig.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\OutputSync.h"><Filter>obs</Filter></ClInclude>
+    <ClInclude Include="..\src\obs\PropertiesLayout.h"><Filter>obs</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini"><Filter>config</Filter></None>

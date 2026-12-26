@@ -71,7 +71,7 @@ public:
 
     juce::String saveState();
     juce::String getCachedState() const;
-    void restoreState(const juce::String& xmlText);
+    void restoreState(const juce::String& xmlText, bool useSidechain);
 
     void showWindow(const juce::String& title);
     juce::String describe() const;

@@ -15,6 +15,9 @@
     <!-- OBS Studio のソース(この下に libobs\obs-module.h があるフォルダ)。インストール済み OBS と同じバージョンのタグを使う -->
     <OBS_SRC_DIR>$(RepoRoot)external\obs-studio</OBS_SRC_DIR>
 
+    <!-- Qt 6 のヘッダとインポートライブラリ。無ければビルド時に自動で用意する(tools\get-qt.ps1) -->
+    <QT_DIR>$(RepoRoot)external\qt6</QT_DIR>
+
     <!-- インストール済み OBS Studio(この下に bin\64bit\obs64.exe があるフォルダ)。
          空のままなら下で自動で探す(インストーラーが書くレジストリ → 標準の場所 → Steam 版)。
          ポータブル版など、見つからない場所に置いているときは Paths.user.props で指定する -->
@@ -48,6 +51,7 @@
     <BuildMacro Include="RepoRoot"><Value>$(RepoRoot)</Value></BuildMacro>
     <BuildMacro Include="JUCE_DIR"><Value>$(JUCE_DIR)</Value></BuildMacro>
     <BuildMacro Include="OBS_SRC_DIR"><Value>$(OBS_SRC_DIR)</Value></BuildMacro>
+    <BuildMacro Include="QT_DIR"><Value>$(QT_DIR)</Value></BuildMacro>
     <BuildMacro Include="OBS_DIR"><Value>$(OBS_DIR)</Value></BuildMacro>
     <BuildMacro Include="DEPLOY_TO_OBS"><Value>$(DEPLOY_TO_OBS)</Value></BuildMacro>
     <BuildMacro Include="DEPLOY_DIR"><Value>$(DEPLOY_DIR)</Value></BuildMacro>

@@ -29,6 +29,8 @@ MadoiTotemPole\
 
 - OBS のソースはヘッダ(`libobs`)を使うだけなので、サブモジュールは不要(zip で十分)。
 - `obs.lib` はビルド時に、インストール済みの `obs.dll` から自動生成する(`tools\make-obs-lib.ps1`)。OBS 本体をビルドする必要はない。
+- Qt 6 のヘッダとインポートライブラリは、初回のビルド時に自動でダウンロードして `external\qt6` に置く(`tools\get-qt.ps1`、約 250MB)。
+  OBS 33.0.1 が使っているものと同じ版。`external\qt6.zip` があれば、ダウンロードせずにそれを使う。
 - 場所を変える場合は `Paths.props` を書き換えるか、同じフォルダに `Paths.user.props` を作って上書きする。
 
 ```xml
@@ -84,12 +86,13 @@ Debug ビルドでは JUCE の `jassert` で止まることがある(多くは�
 ```
 src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、フィルタのコールバック)
             OutputSync.h は libobs にも JUCE にも依存しない(出力ディレイとズレの解析)
+            PropertiesLayout.cpp は Qt のヘッダだけを使う(プロパティ画面の番号のボタンを横に並べ直す)
 src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard)
 src\scanner\ MadoiTotemPoleScanner.exe(スキャン用の子プロセス)
             両者の境界は HostApi.h(どちらのヘッダにも依存しない)
 shim\       obsconfig.h(OBS のビルド時に生成されるヘッダの代わり)
 juce_static JUCE モジュールの静的ライブラリ(ソースはワイルドカードで JUCE_DIR から拾う)
-tools\      obs.lib の生成、ビルド後のコピー
+tools\      obs.lib の生成、Qt のヘッダの用意、ビルド後のコピー
 ```
 
 スレッドについて:

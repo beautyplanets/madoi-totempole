@@ -467,72 +467,65 @@ juce::String ChainHost::getCachedState() const
     return cachedState;
 }
 
-void ChainHost::restoreState(const juce::String& xmlText)
+void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
 {
-    // いったん空にする
-    for (auto& s : slots)
-        s->editor.reset();
-
-    std::vector<std::unique_ptr<Slot>> old;
-    {
-        const juce::ScopedLock sl(processLock);
-        old.swap(slots);
-        recalcActiveChannels();
-    }
-    for (auto& s : old)
-        destroySlot(std::move(s));
-
     {
         const juce::ScopedLock sl(cacheLock);
         cachedState = xmlText;
     }
 
-    if (xmlText.trim().isEmpty())
-    {
-        if (onListChanged)
-            onListChanged();
-        return;
-    }
-
-    auto root = juce::parseXML(xmlText);
-    if (root == nullptr || !root->hasTagName("OBS_VST3_CHAIN"))
-    {
-        DBG("MadoiTotemPole: invalid chain state");
-        return;
-    }
-
+    // 先に新しいチェーンを全部読み込む。その間、音声スレッドは今のチェーンで処理を続ける
+    // (先に空にすると、読み込みが終わるまで加工なしの音が流れてしまう)
+    sidechainEnabled = useSidechain; // createSlot が見る
     std::vector<std::unique_ptr<Slot>> loaded;
-    for (auto* e : root->getChildWithTagNameIterator("SLOT"))
+    if (xmlText.trim().isNotEmpty())
     {
-        auto* pd = e->getChildByName("PLUGIN");
-        if (pd == nullptr)
-            continue;
-
-        juce::PluginDescription desc;
-        if (!desc.loadFromXml(*pd))
-            continue;
-
-        juce::MemoryBlock mb;
-        mb.fromBase64Encoding(e->getStringAttribute("state"));
-
-        juce::String err;
-        auto slot = createSlot(desc, &mb, err);
-        if (slot == nullptr)
-            continue;
-        if (slot->instance == nullptr)
+        auto root = juce::parseXML(xmlText);
+        if (root == nullptr || !root->hasTagName("OBS_VST3_CHAIN"))
         {
-            DBG("MadoiTotemPole: failed to load " << desc.name << ": " << err);
+            DBG("MadoiTotemPole: invalid chain state");
         }
+        else
+        {
+            for (auto* e : root->getChildWithTagNameIterator("SLOT"))
+            {
+                auto* pd = e->getChildByName("PLUGIN");
+                if (pd == nullptr)
+                    continue;
 
-        slot->bypassed = e->getBoolAttribute("bypass", false);
-        loaded.push_back(std::move(slot));
+                juce::PluginDescription desc;
+                if (!desc.loadFromXml(*pd))
+                    continue;
+
+                juce::MemoryBlock mb;
+                mb.fromBase64Encoding(e->getStringAttribute("state"));
+
+                juce::String err;
+                auto slot = createSlot(desc, &mb, err);
+                if (slot == nullptr)
+                    continue;
+                if (slot->instance == nullptr)
+                {
+                    DBG("MadoiTotemPole: failed to load " << desc.name << ": " << err);
+                }
+
+                slot->bypassed = e->getBoolAttribute("bypass", false);
+                loaded.push_back(std::move(slot));
+            }
+        }
     }
+
+    // エディタは、プラグインを使い終わる前に閉じる
+    for (auto& s : slots)
+        s->editor.reset();
 
     {
         const juce::ScopedLock sl(processLock);
         slots.swap(loaded);
         recalcActiveChannels();
     }
+    for (auto& s : loaded) // 前のチェーン。ロックの外で破棄
+        destroySlot(std::move(s));
 
     if (onListChanged)
         onListChanged();

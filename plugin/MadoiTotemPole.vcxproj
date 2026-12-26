@@ -55,12 +55,14 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(ObsLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>obs.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ObsLibDir);$(QT_DIR)\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>obs.lib;Qt6Core.lib;Qt6Gui.lib;Qt6Widgets.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <PreBuildEvent>
-      <Message>obs.dll から obs.lib(インポートライブラリ)を生成</Message>
-      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\make-obs-lib.ps1" -ObsDll "$(OBS_DIR)\bin\64bit\obs.dll" -OutDir "$(RepoRoot)build\obs-lib" -ToolDir "$(VCToolsInstallDir)bin\Hostx64\x64"</Command>
+      <Message>obs.lib(インポートライブラリ)の生成と、Qt のヘッダの用意</Message>
+      <Command>powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\make-obs-lib.ps1" -ObsDll "$(OBS_DIR)\bin\64bit\obs.dll" -OutDir "$(RepoRoot)build\obs-lib" -ToolDir "$(VCToolsInstallDir)bin\Hostx64\x64"
+if errorlevel 1 exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1" -QtDir "$(QT_DIR)"</Command>
     </PreBuildEvent>
     <PostBuildEvent>
       <Message>dist への配置と OBS プラグインフォルダへのコピー</Message>
@@ -76,6 +78,13 @@
   <ItemGroup>
     <ClCompile Include="..\src\obs\plugin-main.cpp" />
     <ClCompile Include="..\src\obs\vst3-chain-filter.cpp" />
+    <!-- Qt のヘッダを使うのはこのファイルだけ(Qt が要求するオプションも、ここだけに付ける) -->
+    <ClCompile Include="..\src\obs\PropertiesLayout.cpp">
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp" />
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
@@ -99,6 +108,7 @@
     <ClInclude Include="..\src\host\HostLog.h" />
     <ClInclude Include="..\shim\obsconfig.h" />
     <ClInclude Include="..\src\obs\OutputSync.h" />
+    <ClInclude Include="..\src\obs\PropertiesLayout.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />

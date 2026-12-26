@@ -60,7 +60,9 @@ int chainLatencySamples(ChainHost& chain);
 // 状態の保存/復元(文字列は UTF-8 の XML)
 std::string saveChain(ChainHost& chain);                          // メッセージスレッド
 std::string cachedChainState(ChainHost& chain);                   // 任意スレッド(最後に保存した内容)
-void restoreChain(ChainHost& chain, const std::string& stateUtf8); // メッセージスレッド
+// メッセージスレッド。新しいプラグインを読み込み終えるまで、音は今のチェーンのまま流れる。
+// sidechain は、復元後のチェーンでサイドチェーンを使うかどうか(setChainSidechain と同じ)
+void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain);
 
 // チェーン編集ウィンドウを開く。メッセージスレッドから呼ぶ
 void showChainWindow(ChainHost& chain, const std::string& titleUtf8);

@@ -7,6 +7,7 @@ The released binaries of MadoiTotemPole contain or use the following software.
 | JUCE | 9.0.6 | AGPL-3.0 (also available under a commercial license) | Raw Material Software Limited | https://github.com/juce-framework/JUCE/tree/9.0.6 |
 | VST 3 SDK (bundled with JUCE) | the version bundled with JUCE 9.0.6 | MIT (text below) | Steinberg Media Technologies GmbH | https://github.com/juce-framework/JUCE/tree/9.0.6/modules/juce_audio_processors_headless/format_types/VST3_SDK |
 | libobs (headers; the DLL is provided by OBS Studio) | 33.0.1 | GPL-2.0-or-later | OBS Project contributors | https://github.com/obsproject/obs-studio/tree/33.0.1 |
+| Qt (headers; the DLLs are provided by OBS Studio) | 6.11.1 | LGPL-3.0 (also available under GPL and commercial licenses) | The Qt Company Ltd. and other contributors | https://github.com/obsproject/obs-deps/releases/tag/2026-10-23 |
 
 JUCE itself bundles further open source libraries. They are listed in the
 JUCE source tree linked above.
