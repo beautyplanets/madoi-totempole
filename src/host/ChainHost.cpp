@@ -7,6 +7,7 @@
 #include "PluginCatalog.h"
 #include "HostText.h"
 #include "RenamedPlugins.h"
+#include "TuneWindow.h"
 
 namespace vst3host {
 
@@ -21,9 +22,47 @@ struct ChainHost::Slot
     int mainInChannels = 0;           // メイン入力のチャンネル数
     int sideChannels = 0;             // サイドチェーン入力のチャンネル数(無効なら 0)
     int outChannels = 0;
+    LevelMeter inMeter, outMeter;
+    LoadMeter loadMeter;
 
     // instance より後に宣言 → 先に破棄される(エディタはプラグイン本体より先に消す必要がある)
     std::unique_ptr<PluginEditorWindow> editor;
+};
+
+// 作った時点の音を入力、抜ける時点の音を出力としてメーターに渡す
+struct ChainHost::MeterScope
+{
+    MeterScope(Slot& s, float* const* w, int numFrames, double rate, juce::uint32 nowMs) noexcept
+        : slot(s), work(w), n(numFrames), sampleRate(rate), now(nowMs)
+    {
+        slot.inMeter.push(work, slot.mainInChannels, n, sampleRate, now);
+    }
+    ~MeterScope() { slot.outMeter.push(work, slot.outChannels, n, sampleRate, now); }
+
+    Slot& slot;
+    float* const* work;
+    const int n;
+    const double sampleRate;
+    const juce::uint32 now;
+};
+
+// 作ってから抜けるまでにかかった時間を、プラグインの負荷として測る
+struct ChainHost::LoadScope
+{
+    LoadScope(Slot& s, double seconds, juce::uint32 nowMs) noexcept
+        : slot(s), length(seconds), now(nowMs), start(juce::Time::getHighResolutionTicks())
+    {
+    }
+    ~LoadScope()
+    {
+        slot.loadMeter.push(juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - start),
+                            length, now);
+    }
+
+    Slot& slot;
+    const double length;
+    const juce::uint32 now;
+    const juce::int64 start;
 };
 
 //==============================================================================
@@ -81,6 +120,7 @@ ChainHost::ChainHost(double sr, int numObsChannels)
     sideScratch.setSize(maxChannels, maxBlockSize);
     sideScratch.clear();
     midi.ensureSize(256);
+    loudness.prepare(sampleRate);
     activeChannels = obsChannels;
     chainSwitch.prepare(sampleRate, obsChannels, maxBlockSize);
 }
@@ -89,6 +129,7 @@ ChainHost::~ChainHost()
 {
     detached = true;
     window.reset();
+    tuneWindow.reset();
 
     std::vector<std::unique_ptr<Slot>> old;
     {
@@ -118,14 +159,29 @@ void ChainHost::process(float* const* planes, int numChannels, int numFrames,
         for (int c = 0; c < sideCh; ++c)
             sideBlock[c] = side[c] + pos;
 
+        const auto now = juce::Time::getMillisecondCounter();
+        chainMeters.in.push(block, obsCh, n, sampleRate, now);
         chainSwitch.capture(block, obsCh, n);
+        bool processed = false;
         {
             const juce::ScopedTryLock sl(processLock);
-            if (sl.isLocked())
+            processed = sl.isLocked();
+            if (processed)
                 processSlots(block, obsCh, n, sideCh > 0 ? sideBlock : nullptr, sideCh);
         }
+
+        // 元の音と加工後の音の音量差は、オン / オフに関わらず測り続ける(オフの間もプラグインは動いている)
+        float* const* dry = chainSwitch.align(n, reportedLatency.load(std::memory_order_relaxed));
+        if (processed)
+        {
+            loudness.pushBefore(dry, chainSwitch.getNumChannels(), n);
+            loudness.pushAfter(block, chainSwitch.getNumChannels(), n);
+        }
+        loudness.apply(dry, chainSwitch.getNumChannels(), n, matchActive.load(std::memory_order_relaxed));
+
         // オフのときに元の音へ差し替えるのは、ここだけ
-        chainSwitch.mix(block, n, reportedLatency.load(std::memory_order_relaxed));
+        chainSwitch.mix(block, n);
+        chainMeters.out.push(block, obsCh, n, sampleRate, now);
     }
 }
 
@@ -144,6 +200,7 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
     if (slots.empty())
         return;
 
+    const auto now = juce::Time::getMillisecondCounter();
     const int workCh = juce::jmax(activeChannels, obsCh);
     float* const* work = scratch.getArrayOfWritePointers();
     float* const* sideWork = sideScratch.getArrayOfWritePointers();
@@ -161,11 +218,14 @@ void ChainHost::processSlots(float* const* planes, int obsCh, int numFrames,
 
     for (auto& slot : slots)
     {
-        if (slot->instance == nullptr || slot->bypassed.load(std::memory_order_relaxed))
+        if (slot->instance == nullptr)
             continue;
-        if (slot->instance->isSuspended())
+        // バイパス中も、通っている音をメーターに出す(入力と出力は同じ振れになる)
+        const MeterScope meters(*slot, work, numFrames, sampleRate, now);
+        if (slot->bypassed.load(std::memory_order_relaxed) || slot->instance->isSuspended())
             continue;
 
+        const LoadScope load(*slot, numFrames / sampleRate, now);
         midi.clear();
         if (slot->sideChannels == 0)
         {
@@ -304,6 +364,7 @@ void ChainHost::recalcActiveChannels()
     for (auto& s : slots)
         ch = juce::jmax(ch, s->numChannels);
     activeChannels = juce::jmin(ch, maxChannels);
+    loudness.reset(); // プラグインが入れ替わったので測り直す
 }
 
 //==============================================================================
@@ -360,6 +421,7 @@ void ChainHost::setBypassed(int index, bool shouldBypass)
     if (!juce::isPositiveAndBelow(index, (int)slots.size()))
         return;
     slots[(size_t)index]->bypassed = shouldBypass;
+    loudness.reset();
     notifyChanged();
 }
 
@@ -573,6 +635,52 @@ void ChainHost::restoreState(const juce::String& xmlText, bool useSidechain)
 }
 
 //==============================================================================
+ChainHost::Levels ChainHost::getSlotLevels(int index) const
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return {};
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto& s = *slots[(size_t)index];
+    return { s.inMeter.read(now), s.outMeter.read(now) };
+}
+
+float ChainHost::getSlotLoad(int index) const
+{
+    if (!juce::isPositiveAndBelow(index, (int)slots.size()))
+        return 0.0f;
+    const auto& s = *slots[(size_t)index];
+    return s.bypassed.load() ? 0.0f : s.loadMeter.read(juce::Time::getMillisecondCounter());
+}
+
+ChainHost::Levels ChainHost::getChainLevels() const
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    return { chainMeters.in.read(now), chainMeters.out.read(now) };
+}
+
+void ChainHost::setLoudnessMatch(bool on)
+{
+    matchWanted = on;
+    matchActive = matchWanted && tuneShowing;
+}
+
+void ChainHost::setTuneWindowShowing(bool showing)
+{
+    tuneShowing = showing;
+    matchActive = matchWanted && tuneShowing;
+}
+
+void ChainHost::showTuneWindow(const juce::String& title)
+{
+    if (tuneWindow == nullptr)
+        tuneWindow = std::make_unique<TuneWindow>(*this, title);
+    else
+        tuneWindow->setName(title);
+
+    tuneWindow->setVisible(true);
+    tuneWindow->toFront(true);
+}
+
 void ChainHost::showWindow(const juce::String& title)
 {
     if (window == nullptr)

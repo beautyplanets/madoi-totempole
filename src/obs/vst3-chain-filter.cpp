@@ -326,9 +326,9 @@ std::shared_ptr<obs_weak_source_t> makeWeak(obs_source_t* source)
                                               [](obs_weak_source_t* w) { obs_weak_source_release(w); });
 }
 
-std::string makeWindowTitle(FilterData* f)
+std::string makeWindowTitle(FilterData* f, const char* kind)
 {
-    std::string title = "VST3 Chain";
+    std::string title = kind;
     if (obs_source_t* parent = obs_filter_get_parent(f->context))
     {
         title += " - ";
@@ -665,6 +665,112 @@ std::string sync_status_text(FilterData* f)
         break;
     }
     return t;
+}
+
+//------------------------------------------------------------------------------
+// 調整ウィンドウ(JUCE 側)からの操作
+
+// 音声を持つソースの名前(parent は除く)
+std::vector<std::string> list_audio_sources(obs_source_t* parent)
+{
+    struct Enum
+    {
+        obs_source_t* parent;
+        std::vector<std::string> names;
+    } e { parent, {} };
+    obs_enum_sources(
+        [](void* param, obs_source_t* source) {
+            auto* ctx = static_cast<Enum*>(param);
+            const char* name = obs_source_get_name(source);
+            if (source != ctx->parent && (obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) != 0 && name && *name)
+                ctx->names.emplace_back(name);
+            return true;
+        },
+        &e);
+    return std::move(e.names);
+}
+
+void read_tune_state(FilterData* f, vst3host::TuneState& s)
+{
+    obs_data_t* settings = obs_source_get_settings(f->context);
+    s.delayMs = obs_data_get_double(settings, kDelayKey);
+    s.maxDelayMs = kMaxManualDelayMs;
+    s.group = obs_data_get_string(settings, kGroupKey);
+    s.measureRef = obs_data_get_string(settings, kMeasureRefKey);
+    if (s.measureRef == kSideNone)
+        s.measureRef.clear();
+    s.measureAuto = obs_data_get_bool(settings, kMeasureAutoKey);
+    obs_data_release(settings);
+
+    s.status = sync_status_text(f);
+    std::lock_guard<std::mutex> lock(f->measureMutex);
+    s.measuring = f->measureState == FilterData::Measure::Recording ||
+                  f->measureState == FilterData::Measure::Analyzing;
+    s.canApply = f->measureState == FilterData::Measure::Done && f->lastResult.ok && !f->lastResultApplied;
+}
+
+void apply_or_explain(FilterData* f)
+{
+    if (apply_last_result(f))
+        return;
+    std::lock_guard<std::mutex> lock(f->measureMutex);
+    if (f->measureState == FilterData::Measure::Done && f->lastResult.ok)
+        f->measureMessage = obs_module_text("SyncApplyNeedRef");
+}
+
+vst3host::TuneControls make_tune_controls(FilterData* f)
+{
+    // フィルタがまだあるときだけ fn を実行する(実行中は消えない)
+    auto alive = [f, weak = makeWeak(f->context)](auto&& fn) {
+        obs_source_t* src = obs_weak_source_get_source(weak.get());
+        if (!src)
+            return false;
+        fn(f);
+        obs_source_release(src);
+        return true;
+    };
+    // 設定を 1 つ書き換える。refresh なら、開いているプロパティ画面の表示も合わせる
+    auto change = [alive](auto&& write, bool refresh) {
+        alive([&](FilterData* filter) {
+            obs_data_t* s = obs_data_create();
+            write(s);
+            obs_source_update(filter->context, s);
+            obs_data_release(s);
+            if (refresh)
+                obs_source_update_properties(filter->context);
+        });
+    };
+
+    vst3host::TuneControls c;
+    c.read = [alive](vst3host::TuneState& s) { return alive([&](FilterData* filter) { read_tune_state(filter, s); }); };
+    c.listSources = [alive] {
+        std::vector<std::string> names;
+        alive([&](FilterData* filter) { names = list_audio_sources(obs_filter_get_parent(filter->context)); });
+        return names;
+    };
+    c.setDelay = [change](double ms, bool finished) {
+        change([&](obs_data_t* s) { obs_data_set_double(s, kDelayKey, ms); }, finished);
+    };
+    c.setGroup = [change](const std::string& name) {
+        change([&](obs_data_t* s) { obs_data_set_string(s, kGroupKey, name.c_str()); }, true);
+    };
+    c.setMeasureRef = [change](const std::string& name) {
+        change([&](obs_data_t* s) { obs_data_set_string(s, kMeasureRefKey, name.empty() ? kSideNone : name.c_str()); },
+               true);
+    };
+    c.setMeasureAuto = [change](bool on) {
+        change([&](obs_data_t* s) { obs_data_set_bool(s, kMeasureAutoKey, on); }, true);
+    };
+    c.startMeasure = [alive] {
+        alive([](FilterData* filter) { start_measure(filter); });
+    };
+    c.applyMeasure = [alive] {
+        alive([](FilterData* filter) {
+            apply_or_explain(filter);
+            obs_source_update_properties(filter->context);
+        });
+    };
+    return c;
 }
 
 //------------------------------------------------------------------------------
@@ -1415,6 +1521,7 @@ void* filter_create(obs_data_t* settings, obs_source_t* source)
         f->channels = MAX_AV_PLANES;
 
     f->chain = vst3host::createChain(sampleRate, f->channels);
+    vst3host::setChainTuneControls(*f->chain, make_tune_controls(f));
 
     // 出力ディレイ: 手動の最大 + グループ補正の最大まで。遅延を変えたときは 20ms でクロスフェード
     f->sampleRate = sampleRate;
@@ -1576,31 +1683,27 @@ void filter_defaults(obs_data_t* settings)
     obs_data_set_default_bool(settings, kMeasureAutoKey, false);
 }
 
-// サイドチェーンの選択肢: 音声を持つソース(自分の親は除く)
-struct SideEnum
+// ソースの選択肢: 「なし」と、音声を持つソース(自分の親は除く)
+void add_source_choices(obs_property_t* list, FilterData* f)
 {
-    obs_property_t* list;
-    obs_source_t* parent;
-};
-
-bool add_side_source(void* param, obs_source_t* source)
-{
-    auto* e = static_cast<SideEnum*>(param);
-    if (source == e->parent)
-        return true;
-    if ((obs_source_get_output_flags(source) & OBS_SOURCE_AUDIO) == 0)
-        return true;
-    const char* name = obs_source_get_name(source);
-    if (name && *name)
-        obs_property_list_add_string(e->list, name, name);
-    return true;
+    obs_property_list_add_string(list, obs_module_text("SidechainNone"), kSideNone);
+    for (const auto& name : list_audio_sources(f ? obs_filter_get_parent(f->context) : nullptr))
+        obs_property_list_add_string(list, name.c_str(), name.c_str());
 }
 
 bool open_chain_clicked(obs_properties_t*, obs_property_t*, void* data)
 {
     auto* f = static_cast<FilterData*>(data);
     if (f && f->chain)
-        vst3host::showChainWindow(*f->chain, makeWindowTitle(f));
+        vst3host::showChainWindow(*f->chain, makeWindowTitle(f, "VST3 Chain"));
+    return false;
+}
+
+bool open_tune_clicked(obs_properties_t*, obs_property_t*, void* data)
+{
+    auto* f = static_cast<FilterData*>(data);
+    if (f && f->chain)
+        vst3host::showTuneWindow(*f->chain, makeWindowTitle(f, obs_module_text("TuneWindow")));
     return false;
 }
 
@@ -1661,12 +1764,7 @@ bool apply_clicked(obs_properties_t*, obs_property_t*, void* data)
     auto* f = static_cast<FilterData*>(data);
     if (!f)
         return false;
-    if (!apply_last_result(f))
-    {
-        std::lock_guard<std::mutex> lock(f->measureMutex);
-        if (f->measureState == FilterData::Measure::Done && f->lastResult.ok)
-            f->measureMessage = obs_module_text("SyncApplyNeedRef");
-    }
+    apply_or_explain(f);
     reload_properties_after_click(f);
     return false;
 }
@@ -1730,6 +1828,7 @@ obs_properties_t* filter_properties(void* data)
 
     obs_properties_add_button2(props, "open_chain", obs_module_text("OpenChainWindow"),
                                open_chain_clicked, f);
+    obs_properties_add_button2(props, "open_tune", obs_module_text("OpenTuneWindow"), open_tune_clicked, f);
     obs_properties_add_button2(props, "scan", obs_module_text("ScanPlugins"), scan_clicked, f);
 
     if (f)
@@ -1742,9 +1841,7 @@ obs_properties_t* filter_properties(void* data)
 
     obs_property_t* side = obs_properties_add_list(props, kSideKey, obs_module_text("SidechainSource"),
                                                    OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(side, obs_module_text("SidechainNone"), kSideNone);
-    SideEnum e { side, f ? obs_filter_get_parent(f->context) : nullptr };
-    obs_enum_sources(add_side_source, &e);
+    add_source_choices(side, f);
     obs_property_set_long_description(side, obs_module_text("SidechainHint"));
 
     std::string text = obs_module_text("CurrentChain");
@@ -1765,9 +1862,7 @@ obs_properties_t* filter_properties(void* data)
 
     obs_property_t* ref = obs_properties_add_list(sync, kMeasureRefKey, obs_module_text("SyncMeasureRef"),
                                                   OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-    obs_property_list_add_string(ref, obs_module_text("SidechainNone"), kSideNone);
-    SideEnum re { ref, f ? obs_filter_get_parent(f->context) : nullptr };
-    obs_enum_sources(add_side_source, &re);
+    add_source_choices(ref, f);
     obs_property_set_long_description(ref, obs_module_text("SyncMeasureRefHint"));
 
     obs_property_t* au = obs_properties_add_bool(sync, kMeasureAutoKey, obs_module_text("SyncMeasureAuto"));

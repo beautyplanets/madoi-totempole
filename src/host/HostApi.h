@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vst3host {
 
@@ -79,6 +80,41 @@ void restoreChain(ChainHost& chain, const std::string& stateUtf8, bool sidechain
 
 // チェーン編集ウィンドウを開く。メッセージスレッドから呼ぶ
 void showChainWindow(ChainHost& chain, const std::string& titleUtf8);
+
+// ---------------------------------------------------------------------------
+// 調整ウィンドウ(メーター、音量をそろえた比較、出力タイミング)
+// ---------------------------------------------------------------------------
+
+// 出力タイミングの設定と状態。値は OBS の設定だけに置き、ウィンドウは表示のたびに読む
+struct TuneState
+{
+    double delayMs = 0.0, maxDelayMs = 0.0;
+    std::string group;      // 同期グループ名
+    std::string measureRef; // ズレを測る相手のソース(空ならなし)
+    bool measureAuto = false;
+    bool measuring = false; // 測定中か解析中
+    bool canApply = false;  // 適用できる測定結果がある
+    std::string status;     // 状態と測定結果の説明文
+};
+
+// ウィンドウからの操作。すべてメッセージスレッドで呼ばれる
+struct TuneControls
+{
+    std::function<bool(TuneState&)> read; // フィルタがもう無ければ false
+    std::function<std::vector<std::string>()> listSources;
+    std::function<void(double ms, bool finished)> setDelay; // finished: ドラッグの途中なら false
+    std::function<void(const std::string&)> setGroup;
+    std::function<void(const std::string&)> setMeasureRef;
+    std::function<void(bool)> setMeasureAuto;
+    std::function<void()> startMeasure;
+    std::function<void()> applyMeasure;
+};
+
+// createChain の直後(ほかのスレッドに渡す前)に呼ぶ
+void setChainTuneControls(ChainHost& chain, TuneControls controls);
+
+// 調整ウィンドウを開く。メッセージスレッドから呼ぶ
+void showTuneWindow(ChainHost& chain, const std::string& titleUtf8);
 
 // プロパティ画面に出す説明文(UTF-8)。メッセージスレッドから呼ぶ
 std::string describeChain(ChainHost& chain);
