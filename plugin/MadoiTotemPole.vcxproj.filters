@@ -14,6 +14,8 @@
     <ClCompile Include="..\src\host\PluginCatalog.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainWindow.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\CrashGuard.cpp"><Filter>host</Filter></ClCompile>
+    <ClCompile Include="..\src\host\CrashTrap.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\TuneWindow.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\WinModule.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ScanGuard.cpp"><Filter>host</Filter></ClCompile>
@@ -27,6 +29,8 @@
     <ClInclude Include="..\src\host\PluginCatalog.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ChainHost.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ChainWindow.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\CrashGuard.h"><Filter>host</Filter></ClInclude>
+    <ClInclude Include="..\src\host\CrashTrap.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\TuneWindow.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\LevelMeter.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\host\ScanGuard.h"><Filter>host</Filter></ClInclude>
