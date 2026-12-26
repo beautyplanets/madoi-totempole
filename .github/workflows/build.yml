@@ -9,10 +9,10 @@ jobs:
       - shell: pwsh
         run: |
           # 1 回目のコピーを必ず失敗させ、管理者でのコピーに進ませる
-          $s = Get-Content -Raw tools\deploy.cmd
+          $s = [IO.File]::ReadAllText("$PWD\tools\deploy.cmd")
           $a = 'xcopy /Y /E /I /Q "%DIST%" "%DEPLOYDIR%" >nul'
           if (-not $s.Contains($a)) { throw 'no line' }
-          Set-Content -NoNewline tools\d2.cmd $s.Replace($a, 'cmd /c exit 4')
+          [IO.File]::WriteAllText("$PWD\tools\d2.cmd", $s.Replace($a, 'cmd /c exit 4'))
           $r = "$env:RUNNER_TEMP\my root"; $d = "$env:RUNNER_TEMP\obs dir\Pole"
           New-Item -ItemType Directory -Force "$r\data\locale", "$r\bin", "$d\data\locale" | Out-Null
           'new' | Set-Content "$r\bin\MadoiTotemPole.dll", "$r\bin\MadoiTotemPoleScanner.exe", "$r\data\locale\ja-JP.ini"
