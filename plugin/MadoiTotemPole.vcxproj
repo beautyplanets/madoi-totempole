@@ -89,6 +89,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
       <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="..\src\obs\RemoteControl.cpp" />
+    <ClCompile Include="..\src\obs\UpdateCheck.cpp">
+      <PreprocessorDefinitions>MADOI_APP_VERSION=$(MadoiAppVersion);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp" />
     <ClCompile Include="..\src\host\PluginCatalog.cpp" />
     <ClCompile Include="..\src\host\ChainHost.cpp" />
@@ -128,6 +131,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\obs\PropertiesLayout.h" />
     <ClInclude Include="..\src\obs\RemoteControl.h" />
     <ClInclude Include="..\src\host\ChainSwitch.h" />
+    <ClInclude Include="..\src\obs\UpdateCheck.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />
