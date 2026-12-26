@@ -54,6 +54,7 @@ public:
         newOutput = 0.0f;
         level = stopGain = 1.0f;
         elapsed = silent = overloaded = 0;
+        sumNew = sumOld = sumBoth = 0.0f;
         stopping = false;
         switched = false;
         state = State::active;
@@ -103,7 +104,10 @@ public:
         {
             const bool preparing = untilSwitch > 0;
             if (preparing)
+            {
                 --untilSwitch;
+                follow(out[0][i], old[0][i]);
+            }
             else
             {
                 newOutput = std::min(1.0f, newOutput + step);
@@ -115,12 +119,13 @@ public:
                     stopGain = std::max(0.0f, stopGain - step);
             }
 
-            const float g = level * stopGain;
+            const float even = (newOutput > 0.0f && newOutput < 1.0f) ? evenGain() : 1.0f;
+            const float g = level * stopGain * even;
             float peak = 0.0f;
             for (int c = 0; c < numChannels; ++c)
             {
                 const float y = old[c][i] * g;
-                out[c][i] = out[c][i] * newOutput + y;
+                out[c][i] = out[c][i] * newOutput * even + y;
                 peak = std::max(peak, std::abs(y));
             }
             silent = (preparing || peak > silenceLevel) ? 0 : silent + 1;
@@ -132,6 +137,22 @@ public:
     }
 
 private:
+    // 2 つのチェーンの音の似かた(直前の約 20ms)
+    void follow(float newSample, float oldSample) noexcept
+    {
+        sumNew += step * (newSample * newSample - sumNew);
+        sumOld += step * (oldSample * oldSample - sumOld);
+        sumBoth += step * (newSample * oldSample - sumBoth);
+    }
+    // つなぐ間の音量の補正。同じ音ならそのまま足せばよいが、レイテンシが違うと波形がずれていて、つなぎ目で小さくなる
+    float evenGain() const noexcept
+    {
+        const float power = std::sqrt(sumNew * sumOld);
+        const float similarity = power > 1.0e-9f ? std::clamp(sumBoth / power, -0.5f, 1.0f) : 1.0f;
+        const float a = newOutput, b = 1.0f - newOutput;
+        return 1.0f / std::sqrt(a * a + b * b + 2.0f * a * b * similarity);
+    }
+
     enum class State { idle, active, done };
 
     std::atomic<State> state { State::idle };
@@ -139,6 +160,7 @@ private:
     int untilSwitch = 0, untilOldInputStops = 0;       // 残りのサンプル数
     float newInput = 1.0f, oldInput = 0.0f, newOutput = 1.0f;
     float level = 1.0f, stopGain = 1.0f;               // 余韻の音量(時間切れ / 途中で止める)
+    float sumNew = 0.0f, sumOld = 0.0f, sumBoth = 0.0f;
     float step = 1.0f, releaseStep = 1.0f;
     int elapsed = 0, silent = 0, overloaded = 0;
     int warmSamples = 0, holdSamples = 0, silenceSamples = 0;
