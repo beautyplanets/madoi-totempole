@@ -1,25 +1,30 @@
-OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ねてかけられる、無料の音声フィルタです。最初の公開版です。
+OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ねてかけられる、無料の音声フィルタです。
 
 改造や再配布は、ライセンスの範囲で自由に行っていただけます。個別のご要望への対応とサポートは行っておりません。お困りのときは、README やソースコードを AI アシスタントに読み込ませてご相談ください。
 
+**v0.1.2 からの変更**
+
+- **プリセットの切り替えで音が途切れない**: 次のチェーンの準備ができてから、なめらかに入れ替わります。前のリバーブやディレイの余韻も残ります
+- **ホットキー**: プリセットの切り替えと、チェーン全体のオン / オフを、OBS のホットキーや obs-websocket から操作できます
+- **調整とメーター**: プラグインごとの音量、CPU 負荷、レイテンシを 1 つの画面で見られます。加工前と加工後を、同じ音量で聞き比べられます
+- **プラグインが落ちたとき**: できるだけそのプラグインだけを止めて、OBS は動かし続けます。OBS ごと落ちたときは、次の起動で原因のプラグインを外して始めます(防げない場合もあります)
+- **プリセットを 1 つだけ書き出す・読み込む**: 人に渡しやすくなりました。持っていないプラグインには、代わりの候補が出ます
+- **診断情報の書き出し**: 今の状態を 1 つのテキストファイルにして、AI アシスタントに渡せます。ファイルはどこにも送信されません
+- **新しい版のお知らせ**: 新しい版が出ると、フィルタの画面にボタンが出ます。OBS の起動時に 1 日 1 回まで、GitHub に最新の版の番号を問い合わせます。フィルタの画面の一番下でオフにできます
+
 **入れ方**
 
-1. 下の `MadoiTotemPole-0.1.2-setup.exe` をダウンロードします
-2. OBS を閉じて実行します。途中の画面は「通常版」のまま進めてください
-3. OBS を起動し、マイクの「フィルタ」→「+」→「MadoiTotemPole」を選びます
+1. 下の `MadoiTotemPole-0.2.0-setup.exe` をダウンロードします
+2. OBS を閉じて実行します。途中の画面は「通常版」のまま進めてください。v0.1.2 をお使いのときも、そのまま上から入れられます
+3. OBS を起動し、マイクの「フィルタ」→「+」→「MadoiTotemPole」を選びます(すでに付けてあれば、そのまま使えます)
 
 続きは [README の「はじめかた」](https://github.com/beautyplanets/madoi-totempole#はじめかた)にあります。エフェクト本体は付いていません。お持ちでなければ、無料の [MadoiVoice](https://github.com/beautyplanets/madoi-voice) をどうぞ。
-
-**できること**
-
-- プラグインを上から順に重ねる。順番の入れ替えも、1 つずつの一時オフもできる
-- 歌枠用、雑談用のようにプリセットを 8 つまで覚えて、番号のボタンで切り替える。名前を付けて、ファイルに書き出すこともできる
-- しゃべっている間だけ BGM を下げる、歌と伴奏のズレを直す
 
 **確認すること**
 
 - 必要なもの: Windows 10 / 11(64bit)、OBS Studio 33.0 以降
 - 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」で進めます。署名をしていないソフトに出る警告です。ファイルは `SHA256SUMS.txt` で確かめられます
+- 1 つだけ書き出したプリセットのファイルは、v0.1.2 では読み込めません
 - ライセンス: AGPL-3.0
 
-> First public release. An OBS Studio audio filter that hosts a chain of 64-bit VST3 plug-ins, with up to 8 switchable setups. Windows x64, OBS Studio 33.0 or later.
+> New in v0.2.0: gapless preset switching, hotkeys and obs-websocket control, a tuning window with meters and CPU load, recovery from plug-in crashes, single-preset export / import, diagnostics export, and new version notices. Windows x64, OBS Studio 33.0 or later.
