@@ -10,12 +10,12 @@ OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ね�
 - **プラグインが落ちたとき**: できるだけそのプラグインだけを止めて、OBS は動かし続けます。OBS ごと落ちたときは、次の起動で原因のプラグインを外して始めます(防げない場合もあります)
 - **プリセットを 1 つだけ書き出す・読み込む**: 人に渡しやすくなりました。持っていないプラグインには、代わりの候補が出ます
 - **診断情報の書き出し**: 今の状態を 1 つのテキストファイルにして、AI アシスタントに渡せます。ファイルはどこにも送信されません
-- **新しい版のお知らせ**: 新しい版が出ると、フィルタの画面にボタンが出ます。OBS の起動時に 1 日 1 回まで、GitHub に最新の版の番号を問い合わせます。フィルタの画面の一番下でオフにできます
+- **新しい版のお知らせと更新**: 新しい版が出ると、フィルタの画面にボタンが出ます。押して「更新する」を選ぶと、ダウンロードから入れ替えまで進み、OBS が開き直します。押さない限り更新せず、配信・録画中は始めません。OBS の起動時に 1 日 1 回まで、GitHub に最新の版の番号を問い合わせます。フィルタの画面の一番下でオフにできます。この方法で更新できるのは、v0.2.0 の次の版からです
 
 **入れ方**
 
 1. 下の `MadoiTotemPole-0.2.0-setup.exe` をダウンロードします
-2. OBS を閉じて実行します。途中の画面は「通常版」のまま進めてください。v0.1.2 をお使いのときも、そのまま上から入れられます
+2. OBS を閉じて実行します。途中の画面は「通常版」のまま進めてください。v0.1.2 をお使いのときも、そのまま上から入れられます。プリセットと設定は残ります
 3. OBS を起動し、マイクの「フィルタ」→「+」→「MadoiTotemPole」を選びます(すでに付けてあれば、そのまま使えます)
 
 続きは [README の「はじめかた」](https://github.com/beautyplanets/madoi-totempole#はじめかた)にあります。エフェクト本体は付いていません。お持ちでなければ、無料の [MadoiVoice](https://github.com/beautyplanets/madoi-voice) をどうぞ。
@@ -27,4 +27,4 @@ OBS Studio のマイクや BGM に、VST3 プラグインを何個でも重ね�
 - 1 つだけ書き出したプリセットのファイルは、v0.1.2 では読み込めません
 - ライセンス: AGPL-3.0
 
-> New in v0.2.0: gapless preset switching, hotkeys and obs-websocket control, a tuning window with meters and CPU load, recovery from plug-in crashes, single-preset export / import, diagnostics export, and new version notices. Windows x64, OBS Studio 33.0 or later.
+> New in v0.2.0: gapless preset switching, hotkeys and obs-websocket control, a tuning window with meters and CPU load, recovery from plug-in crashes, single-preset export / import, diagnostics export, and new version notices with in-app updating (from the next version on). Windows x64, OBS Studio 33.0 or later.
