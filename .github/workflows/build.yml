@@ -18,10 +18,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           gh release download v0.1.2 -p '*.exe' -D old
-          gh run download 52163806501 -n installer -D new
+          gh run download 52170640174 -n installer -D new
           $old = (Get-Item old\*.exe).FullName; $new = (Get-Item new\*.exe).FullName
           if ((Get-FileHash $old).Hash -ne '9828ea13416477ba1982b0f6dbdcb9bf4482a0cfce92517153e90a73e7aea0d9') { throw 'old hash' }
-          if ((Get-FileHash $new).Hash -ne 'c14a36dff92129ecf3eedafa0925bfac786202278cc3cc44811fe1d1d6e2534b') { throw 'new hash' }
+          if ((Get-FileHash $new).Hash -ne 'a119d4fa7a19f90b3176a2db3fc7862cef040965ef472a402efc29d917b9f791') { throw 'new hash' }
           $dir = "$env:ProgramData\obs-studio\plugins\MadoiTotemPole"
           $cfg = "$env:APPDATA\obs-studio\plugin_config\MadoiTotemPole"
           function Setup($exe, $more = '') {
