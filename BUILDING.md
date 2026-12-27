@@ -81,7 +81,8 @@ Release のビルドからまとめて行い、`build\installer\` に exe がで
 GitHub では、`v0.1.0` のようなタグを push すると、同じものを自動で作って下書きのリリースに載せる(`.github\workflows\build.yml`)。
 
 版の番号は `installer\MadoiTotemPole.iss` の `AppVersion` に書く(`-Version` を付けたときはそちらが優先)。同じ番号が DLL にも入り、新しい版が出ているかの比較に使われる。
-改造版を配るときは、`src\obs\UpdateCheck.cpp` の先頭にある問い合わせ先とダウンロードページを、自分のリポジトリに変える。
+改造版を配るときは、`src\obs\UpdateCheck.cpp` の先頭にある問い合わせ先とダウンロード元、インストーラーのファイル名を、自分のリポジトリに合わせて変える。
+画面からの更新は、リリースの `MadoiTotemPole-(番号)-setup.exe` を探して使う。ファイル名と、`.iss` の `/WAITPID`、`/OPENOBS` を変えると、前の版からの更新ができなくなる。
 
 ### デバッグ
 
@@ -96,7 +97,8 @@ src\obs\    libobs のヘッダだけを使う部分(モジュールの入口、
             RemoteControl.cpp は obs-websocket とのやり取り(libobs の proc_handler を通すので、リンクもヘッダも要らない)
             PropertiesLayout.cpp は Qt のヘッダだけを使う(プロパティ画面の番号のボタンを横に並べ直す)
             PresetDialogs.cpp も Qt のヘッダだけを使う(プリセットの書き出し・読み込みで選ぶ画面)
-            UpdateCheck.cpp は GitHub のリリースに新しい版が無いかを調べる(WinHTTP。専用のスレッド)
+            UpdateCheck.cpp は GitHub のリリースに新しい版が無いかを調べ、インストーラーのダウンロードと起動もする(WinHTTP。専用のスレッド)
+            UpdateFlow.cpp は更新のボタンを押したときの流れ、UpdateDialog.cpp はその画面(Qt)
 src\host\   JUCE のヘッダだけを使う部分(VST3 ホスト、UI、スキャンの安全装置 ScanGuard、
             落ちたときの備え CrashGuard / CrashTrap、診断情報 Diagnostics)
             LevelMeter.h は libobs にも JUCE にも依存しない(メーター、負荷、加工前後の音量差の計算)

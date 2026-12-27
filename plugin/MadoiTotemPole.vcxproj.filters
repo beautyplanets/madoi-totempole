@@ -12,6 +12,8 @@
     <ClCompile Include="..\src\obs\PresetDialogs.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\obs\RemoteControl.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\obs\UpdateCheck.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\obs\UpdateDialog.cpp"><Filter>obs</Filter></ClCompile>
+    <ClCompile Include="..\src\obs\UpdateFlow.cpp"><Filter>obs</Filter></ClCompile>
     <ClCompile Include="..\src\host\HostCore.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\PluginCatalog.cpp"><Filter>host</Filter></ClCompile>
     <ClCompile Include="..\src\host\ChainHost.cpp"><Filter>host</Filter></ClCompile>
@@ -53,6 +55,8 @@
     <ClInclude Include="..\src\host\ChainTail.h"><Filter>host</Filter></ClInclude>
     <ClInclude Include="..\src\obs\RemoteControl.h"><Filter>obs</Filter></ClInclude>
     <ClInclude Include="..\src\obs\UpdateCheck.h"><Filter>obs</Filter></ClInclude>
+    <ClInclude Include="..\src\obs\UpdateDialog.h"><Filter>obs</Filter></ClInclude>
+    <ClInclude Include="..\src\obs\UpdateFlow.h"><Filter>obs</Filter></ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini"><Filter>config</Filter></None>

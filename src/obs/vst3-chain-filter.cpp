@@ -11,6 +11,7 @@
 #include "PropertiesLayout.h"
 #include "RemoteControl.h"
 #include "UpdateCheck.h"
+#include "UpdateFlow.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2200,7 +2201,7 @@ bool refresh_clicked(obs_properties_t*, obs_property_t*, void* data)
 
 bool update_open_clicked(obs_properties_t*, obs_property_t*, void*)
 {
-    updatecheck::openDownloadPage();
+    proplayout::runLater(run_update_flow);
     return false;
 }
 

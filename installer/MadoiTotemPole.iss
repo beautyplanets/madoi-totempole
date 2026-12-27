@@ -65,6 +65,8 @@ ja.ObsNotFound=選んだフォルダに bin\64bit\obs64.exe がありません�
 en.ObsNotFound=bin\64bit\obs64.exe was not found in the selected folder. Please select the OBS Studio folder.
 ja.ObsNotPortable=選んだ OBS Studio はポータブル版ではないようです(portable_mode.txt がありません)。このフォルダに入れても、普通に起動した OBS Studio には読み込まれません。%n%n通常版として入れますか?%n%n「いいえ」を選ぶと、このフォルダに入れます(--portable を付けて起動している場合)。
 en.ObsNotPortable=The selected OBS Studio does not seem to be in portable mode (portable_mode.txt was not found). A plug-in in this folder is not loaded when OBS Studio is started normally.%n%nInstall as a standard installation instead?%n%nChoose No to use this folder anyway (if you start OBS Studio with --portable).
+ja.ObsStillRunning=OBS Studio がまだ動いているので、更新を始められません。OBS Studio を閉じてから「再試行」を押してください。「キャンセル」を押すと、更新せずに終わります。
+en.ObsStillRunning=OBS Studio is still running, so the update cannot start. Close OBS Studio and choose Retry, or choose Cancel to leave the current version as it is.
 ja.ObsTooOld=見つかった OBS Studio は %1 です。このプラグインは {#MinObsMajor}.{#MinObsMinor} 以降でないと読み込まれません。このまま続けますか?
 en.ObsTooOld=OBS Studio %1 was found, but this plug-in is only loaded by version {#MinObsMajor}.{#MinObsMinor} or later. Continue anyway?
 
@@ -88,6 +90,10 @@ Source: "{#SourceDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recur
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
 
+; OBS の画面から更新したときは、終わったら OBS を開き直す(管理者ではなく、元の利用者として)
+[Run]
+Filename: "{param:OPENOBS}"; WorkingDir: "{code:OpenObsDir}"; Flags: nowait runasoriginaluser; Check: ShouldOpenObs
+
 [Code]
 const
   PluginSubDir = 'plugins\MadoiTotemPole';
@@ -102,6 +108,50 @@ var
   NormalRadio, PortableRadio: TNewRadioButton;
   PortableEdit: TNewEdit;
   BrowseButton: TNewButton;
+
+{ --- OBS の画面から更新したとき(src\obs\UpdateCheck.cpp の launchInstaller)に付く引数 ---
+  /WAITPID=(番号)  このプロセス(OBS)が終わるのを待ってから始める
+  /OPENOBS=(場所)  終わったら、この obs64.exe を開く }
+const
+  SYNCHRONIZE = $00100000;
+  WAIT_TIMEOUT = 258;
+
+function OpenProcess(Access: LongWord; Inherit: BOOL; Pid: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function InitializeSetup: Boolean;
+var
+  Pid: Integer;
+  Process: THandle;
+begin
+  Result := True;
+  Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if Pid = 0 then
+    Exit;
+  Process := OpenProcess(SYNCHRONIZE, False, Pid);
+  if Process = 0 then { もう終わっている }
+    Exit;
+  while Result and (WaitForSingleObject(Process, 30000) = WAIT_TIMEOUT) do
+    Result := SuppressibleMsgBox(CustomMessage('ObsStillRunning'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+  CloseHandle(Process);
+end;
+
+function ShouldOpenObs: Boolean;
+var
+  Exe: String;
+begin
+  Exe := ExpandConstant('{param:OPENOBS}');
+  Result := (Exe <> '') and FileExists(Exe);
+end;
+
+function OpenObsDir(Param: String): String;
+begin
+  Result := ExtractFileDir(ExpandConstant('{param:OPENOBS}')); { OBS は自分のフォルダを起点にファイルを探す }
+end;
 
 function NormalDir: String;
 begin

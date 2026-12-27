@@ -94,6 +94,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
       <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
+    <ClCompile Include="..\src\obs\UpdateDialog.cpp">
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(QT_DIR)\include;$(QT_DIR)\include\QtCore;$(QT_DIR)\include\QtGui;$(QT_DIR)\include\QtWidgets;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>QT_NO_DEBUG;QT_NO_VERSION_TAGGING;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\src\obs\UpdateFlow.cpp" />
     <ClCompile Include="..\src\obs\RemoteControl.cpp" />
     <ClCompile Include="..\src\obs\UpdateCheck.cpp">
       <PreprocessorDefinitions>MADOI_APP_VERSION=$(MadoiAppVersion);%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -142,6 +149,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$(RepoRoot)tools\get-qt.ps1
     <ClInclude Include="..\src\host\ChainSwitch.h" />
     <ClInclude Include="..\src\host\ChainTail.h" />
     <ClInclude Include="..\src\obs\UpdateCheck.h" />
+    <ClInclude Include="..\src\obs\UpdateDialog.h" />
+    <ClInclude Include="..\src\obs\UpdateFlow.h" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\data\locale\en-US.ini" />
