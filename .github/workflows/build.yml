@@ -1,151 +1,62 @@
-# Copyright (c) 2026 Madoi Mihoshi
-# GNU Affero General Public License v3.0 (AGPL-3.0). See LICENSE for details.
+# 試験用: 公開中の v0.1.2 の上に v0.2.0 を入れる(main には入れない)
 name: build
-
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
   workflow_dispatch:
-    inputs:
-      version:
-        description: 'リリースのバージョン(例 0.1.0)。空欄ならビルドだけ'
-        required: false
-        default: ''
-
 permissions:
   contents: read
-
+  actions: read
 jobs:
-  build:
+  upgrade:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v7
-      - uses: microsoft/setup-msbuild@v3
-
-      - name: Get JUCE and OBS Studio
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $files = @(
-            @{ out = 'juce.zip';   url = 'https://github.com/juce-framework/JUCE/archive/refs/tags/9.0.6.zip';            sha = '08d5a79bb59c6a9a8856215ff0cb3465a14dec33406fde2e4404626b3efcab21' }
-            @{ out = 'obssrc.zip'; url = 'https://github.com/obsproject/obs-studio/archive/refs/tags/33.0.1.zip';          sha = '0f228b960c099c6f6bca9f09a0c3516f14fdf1dd96e1d4702145c5d3ba8cba31' }
-            @{ out = 'obsbin.zip'; url = 'https://github.com/obsproject/obs-studio/releases/download/33.0.1/OBS-Studio-33.0.1-Windows-x64.zip'; sha = '0d9436451c2d772b33428e3fdae9776f071895c335de17283176306fb72651d3' }
-          )
-          New-Item -ItemType Directory -Force external | Out-Null
-          foreach ($f in $files) {
-            $zip = Join-Path $env:RUNNER_TEMP $f.out
-            Invoke-WebRequest $f.url -OutFile $zip
-            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $f.sha) { throw "checksum mismatch: $($f.url)" }
-          }
-          Expand-Archive "$env:RUNNER_TEMP\juce.zip" external
-          Expand-Archive "$env:RUNNER_TEMP\obssrc.zip" external
-          Expand-Archive "$env:RUNNER_TEMP\obsbin.zip" external\obs-bin
-          Rename-Item external\JUCE-9.0.6 JUCE
-          Rename-Item external\obs-studio-33.0.1 obs-studio
-
-      - name: Build and make installer
+      - name: Upgrade test
         shell: pwsh
         env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $env:INPUT_VERSION }
-          .\tools\make-installer.ps1 -Version $v -MSBuildArgs "/p:OBS_DIR=$PWD\external\obs-bin"
-
-      # わざと落ちるプラグインで、OBS が動き続けること・次の起動で復旧することを確かめる(OBS なしで、src/host だけを動かす)
-      - name: Test crash recovery
-        shell: pwsh
-        run: |
-          msbuild tests\CrashTests.vcxproj /m /p:Configuration=Release /p:Platform=x64 /v:minimal /nologo
-          if ($LASTEXITCODE) { throw 'build failed' }
-          $bin = "$PWD\build\bin\x64\Release"
-          & "$bin\CrashTests.exe" "$bin\CrashPlugin.vst3" "$env:RUNNER_TEMP\crash-tests"
-          if ($LASTEXITCODE) { throw 'crash recovery tests failed' }
-
-      # できたインストーラーを実際に入れて、中身・読み込み・アンインストールを確かめる
-      - name: Test installer
-        shell: pwsh
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
-          function Invoke-Setup($exe, $more = '') {
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release download v0.1.2 -p '*.exe' -D old
+          gh run download 52163806501 -n installer -D new
+          $old = (Get-Item old\*.exe).FullName; $new = (Get-Item new\*.exe).FullName
+          if ((Get-FileHash $old).Hash -ne '9828ea13416477ba1982b0f6dbdcb9bf4482a0cfce92517153e90a73e7aea0d9') { throw 'old hash' }
+          if ((Get-FileHash $new).Hash -ne 'c14a36dff92129ecf3eedafa0925bfac786202278cc3cc44811fe1d1d6e2534b') { throw 'new hash' }
+          $dir = "$env:ProgramData\obs-studio\plugins\MadoiTotemPole"
+          $cfg = "$env:APPDATA\obs-studio\plugin_config\MadoiTotemPole"
+          function Setup($exe, $more = '') {
             $p = Start-Process $exe "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $more" -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "$exe exited with $($p.ExitCode)" }
           }
-          $setup = (Get-Item build\installer\*.exe).FullName
-          Get-FileHash $setup -Algorithm SHA256 | Format-List
-          # 旧名の版がある状態から始める(新しい版を入れると消えること)
-          $old = "$env:ProgramData\obs-studio\plugins\obs-vst3-host"
-          New-Item -ItemType Directory -Force "$old\data\locale" | Out-Null
-          'x' | Set-Content "$old\obs-vst3-host.dll", "$old\obs-vst3-scanner.exe", "$old\data\locale\en-US.ini", "$old\data\locale\ja-JP.ini"
-          # 前にポータブル版のフォルダへ入れた状態も作る(通常版として入れ直すと、そちらは消えること)
-          $portable = "$env:RUNNER_TEMP\obs\plugins\MadoiTotemPole"
-          Invoke-Setup $setup "/DIR=`"$portable`""
-          if (-not (Test-Path "$portable\MadoiTotemPole.dll")) { throw 'not installed to the portable folder' }
-          Invoke-Setup $setup "/DIR=`"$env:ProgramData\obs-studio\plugins\MadoiTotemPole`""
-          if (Test-Path $portable) { throw "portable copy left behind: $((Get-ChildItem $portable -Recurse).FullName)" }
-          if (Test-Path $old) { throw "old version left behind: $((Get-ChildItem $old -Recurse).FullName)" }
+          function Tree($d) { Get-ChildItem $d -Recurse -File | Where-Object FullName -notmatch '\\uninstall\\' | ForEach-Object { "$($_.FullName.Substring($d.Length + 1)) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object }
+          function Entries { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -like '*MadoiTotemPole*') }
+          function Clean($d) { Setup (Get-Item "$d\uninstall\unins*.exe").FullName; for ($i = 0; $i -lt 30 -and (Test-Path $d); $i++) { Start-Sleep 1 }; if (Test-Path $d) { throw "left behind: $((Get-ChildItem $d -Recurse).FullName)" }; if ((Entries).Count) { throw 'entry left' } }
 
-          # ビルドの出力と同じファイルが入っていること
-          $src = "$PWD\dist\MadoiTotemPole"
-          $dir = "$env:ProgramData\obs-studio\plugins\MadoiTotemPole"
-          $files = @(Get-ChildItem $src -Recurse -File -Include *.dll, *.exe, *.ini)
-          if (-not $files.Count) { throw 'no build output' }
-          foreach ($f in $files) {
-            $to = Join-Path $dir $f.FullName.Substring($src.Length + 1)
-            if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash $to).Hash) { throw "differs: $to" }
+          # 基準: 何も無いところへ 0.2.0 を入れたときの中身
+          Setup $new; $want = Tree $dir; Clean $dir
+
+          foreach ($d in $dir, "$env:RUNNER_TEMP\obs\plugins\MadoiTotemPole") {
+            "=== $d"
+            Remove-Item $cfg -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force $cfg | Out-Null
+            foreach ($n in 'known-plugins.xml', 'ignore-list.txt', 'scan-cache.txt', 'scan.log') { "test $n" | Set-Content "$cfg\$n" }
+            $cfgBefore = Tree $cfg
+            Setup $old "/DIR=`"$d`""
+            $before = Tree $d; $e = Entries
+            "before: $($e.Count) entry, $($e.DisplayVersion)"
+            if ($e.Count -ne 1 -or $e[0].DisplayVersion -ne '0.1.2') { throw 'v0.1.2 not registered' }
+            # 0.2.0 は場所を指定せずに入れる(前回の場所を引き継ぐ)
+            Setup $new
+            $after = Tree $d; $e = Entries
+            "after: $($e.Count) entry, $($e.DisplayName) $($e.DisplayVersion), $($e.InstallLocation)"
+            Compare-Object $before $after | Format-Table -AutoSize | Out-String -Width 250
+            if (Compare-Object $want $after) { throw 'files differ from a clean 0.2.0 install' }
+            if ($e.Count -ne 1 -or $e[0].DisplayVersion -ne '0.2.0') { throw 'registration' }
+            if ($d -ne $dir -and (Test-Path $dir)) { throw 'second copy' }
+            "uninstallers: $((Get-ChildItem "$d\uninstall").Name)"
+            if (Compare-Object $cfgBefore (Tree $cfg)) { throw 'settings changed' }
+            Clean $d
+            if (Compare-Object $cfgBefore (Tree $cfg)) { throw 'settings changed by uninstall' }
+            'OK'
           }
-          "$($files.Count) files installed"
-
-          # DLL として読み込めること
-          Add-Type -Namespace W -Name K -MemberDefinition @'
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern IntPtr LoadLibrary(string p);
-          [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool SetDllDirectory(string p);
-          [DllImport("kernel32", CharSet=CharSet.Ansi, SetLastError=true)] public static extern IntPtr GetProcAddress(IntPtr h, string n);
-          '@
-          [void][W.K]::SetDllDirectory("$PWD\external\obs-bin\bin\64bit")
-          foreach ($f in $files | Where-Object Extension -in '.dll', '.vst3') {
-            $h = [W.K]::LoadLibrary($f.FullName)
-            if ($h -eq [IntPtr]::Zero) { throw "cannot load $($f.Name): $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
-            if ([W.K]::GetProcAddress($h, 'obs_module_load') -eq [IntPtr]::Zero) { throw "obs_module_load not found: $($f.Name)" }
-            "loaded $($f.Name)"
-          }
-
-          # アンインストールで残らないこと(アンインストーラーは自分の写しを起動して先に終わるので、少し待つ)
-          Invoke-Setup (Get-Item "$dir\uninstall\unins*.exe").FullName
-          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-          if (Test-Path $dir) { throw "left behind: $((Get-ChildItem $dir -Recurse).FullName)" }
-          'uninstalled'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: installer
-          path: build/installer/*.exe
-          if-no-files-found: error
-
-  # 手動実行でバージョンを入れたときと、タグ(v0.1.0 など)を push したときだけ、下書きのリリースを作る。
-  # 説明文は .github/release-notes.md(版を上げるときに書き換える)。公開は GitHub の画面で行う(手動実行の場合、タグは公開したときに付く)
-  release:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
-        with:
-          name: installer
-          path: out
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version) }}
-        run: |
-          cd out && sha256sum *.exe > SHA256SUMS.txt
-          # 下書きを公開するとタグが付き、もう一度ここへ来る。公開済みのファイルは差し替えない
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
-            exit 0
-          fi
-          gh release create "$TAG" *.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "$TAG" --notes-file ../.github/release-notes.md
+          'ALL UPGRADE TESTS PASSED'
