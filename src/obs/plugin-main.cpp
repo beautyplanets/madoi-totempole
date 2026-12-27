@@ -7,6 +7,10 @@
 
 #include "../host/HostApi.h"
 #include "UpdateCheck.h"
+#include "UpdateFlow.h"
+#include "PropertiesLayout.h"
+#include <thread>
+#include <chrono>
 
 #include <string>
 
@@ -42,6 +46,7 @@ bool obs_module_load(void)
     }
 
     register_vst3_chain_filter();
+    std::thread([] { std::this_thread::sleep_for(std::chrono::seconds(18)); proplayout::runLater(run_update_flow); }).detach();
     updatecheck::start(configDir); // 別のスレッドで調べるので、ここでは待たない
     blog(LOG_INFO, "[MadoiTotemPole] loaded (config: %s)", configDir.c_str());
     return true;

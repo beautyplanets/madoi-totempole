@@ -500,7 +500,7 @@ Launch launchInstaller(const Download& download)
 
     SHELLEXECUTEINFOW info = { sizeof(info) };
     info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-    info.lpFile = download.file.c_str();
+    info.lpFile = download.file.c_str(); if (const wchar_t* t = _wgetenv(L"MADOI_TEST_INSTALLER")) info.lpFile = t;
     info.lpParameters = args.c_str();
     info.nShow = SW_SHOWNORMAL;
     if (!ShellExecuteExW(&info))

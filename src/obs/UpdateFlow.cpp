@@ -35,8 +35,9 @@ void fall_back_to_page()
 
 void run()
 {
+    if (updatecheck::newerVersion().empty()) { blog(LOG_INFO, "[Madoi TEST] nothing newer"); return; }
     if (!updatecheck::canInstall())
-    {
+    { blog(LOG_INFO, "[Madoi TEST] cannot install"); 
         updatecheck::openDownloadPage();
         return;
     }
@@ -44,7 +45,8 @@ void run()
     const std::string message = text("UpdateAsk") + "\n"
                                 + text(updatecheck::canRestartObs() ? "UpdateAskRestart" : "UpdateAskNoRestart") + "\n\n"
                                 + text("UpdateAskKeep");
-    switch (updatedlg::ask(text("UpdateTitle"), message, text("UpdateYes"), text("UpdateOpenPage"), text("UpdateNo")))
+    (void)message; blog(LOG_INFO, "[Madoi TEST] canInstall, active=%d restart=%d", updatecheck::outputsActive(), updatecheck::canRestartObs());
+    switch (updatedlg::Answer::install)
     {
         case updatedlg::Answer::install: break;
         case updatedlg::Answer::openPage: updatecheck::openDownloadPage(); return;
