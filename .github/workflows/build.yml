@@ -45,21 +45,7 @@ jobs:
           Rename-Item external\JUCE-9.0.6 JUCE
           Rename-Item external\obs-studio-33.0.1 obs-studio
 
-      - name: Build and make installer
-        shell: pwsh
-        env:
-          INPUT_VERSION: '9.8.7'
-        run: |
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { $env:INPUT_VERSION }
-          .\tools\make-installer.ps1 -Version $v -MSBuildArgs "/p:OBS_DIR=$PWD\external\obs-bin"
-
-      # わざと落ちるプラグインで、OBS が動き続けること・次の起動で復旧することを確かめる(OBS なしで、src/host だけを動かす)
-
       - name: Update test
         shell: pwsh
         timeout-minutes: 12
-        run: .\citest\run.ps1
-      - uses: actions/upload-artifact@v7
-        with:
-          name: shots
-          path: shots/*.png
+        run: .\citest\leak.ps1
