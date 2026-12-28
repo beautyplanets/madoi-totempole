@@ -49,6 +49,8 @@ flowchart LR
 
 ## はじめかた
 
+> **はじめての人へ**: 入門書『初めての声作り』で、入れ方から声のおすすめ設定まで、画面の写真を見ながら進められます。[文章で読む](https://github.com/beautyplanets/madoi-voice/blob/main/docs/guide/README.md) / [漫画で読む](https://github.com/beautyplanets/madoi-voice/blob/main/docs/manga/README.md)
+
 ### 1. インストールする
 
 1. [Releases](https://github.com/beautyplanets/madoi-totempole/releases) から `MadoiTotemPole-(バージョン)-setup.exe` をダウンロードします
