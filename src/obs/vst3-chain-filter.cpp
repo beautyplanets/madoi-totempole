@@ -1310,11 +1310,8 @@ std::string diag_filter(FilterData* m, Aliases& sources, Aliases& groups)
         t += diag_line("DiagFilters", kinds);
         t += diag_line("DiagMuted", obs_module_text(obs_source_muted(parent) ? "DiagYes" : "DiagNo"));
         t += diag_line("DiagSyncOffset", format_ms((double)obs_source_get_sync_offset(parent) / 1e6));
-        const auto monitoring = obs_source_get_monitoring_type(parent);
         t += diag_line("DiagMonitoring",
-                       obs_module_text(monitoring == OBS_MONITORING_TYPE_NONE           ? "DiagMonitorOff"
-                                       : monitoring == OBS_MONITORING_TYPE_MONITOR_ONLY ? "DiagMonitorOnly"
-                                                                                        : "DiagMonitorAndOutput"));
+                       obs_module_text(obs_source_get_monitoring_enabled(parent) ? "DiagMonitorOn" : "DiagMonitorOff"));
     }
     t += diag_line("DiagFilterOn", obs_module_text(obs_source_enabled(m->context) ? "DiagYes" : "DiagNo"));
     if (m->chain)
